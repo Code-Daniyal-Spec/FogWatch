@@ -1,0 +1,135 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogWatch - AWS serverless winter-fog train guardian (Winter Hacks, ap-southeast-2).
+  Uses physical upstream station checkpoints, dynamic road lead times, and staleness checks.
+
+Parameters:
+  TableName:
+    Type: String
+    Default: fogwatch-trips
+    Description: DynamoDB table name for active trip watches.
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: Optional email address to subscribe to the FogWatch SNS alerts topic.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        TRIPS_TABLE_NAME: !Ref TripsTable
+        FOGWATCH_ALERTS_TOPIC_ARN: !Ref AlertsTopic
+
+Resources:
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: tripId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tripId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: fogwatch-alerts
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  FogWatchHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  FogWatchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: handler.lambda_handler
+      Description: Pure-engine HTTP API and EventBridge tick handler for FogWatch.
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: LeastPrivilegeDynamoDB
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Scan
+              Resource: !GetAtt TripsTable.Arn
+            - Sid: LeastPrivilegeSNSPublish
+              Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref AlertsTopic
+      Events:
+        CreateTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /trips
+            Method: POST
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /trips/{tripId}
+            Method: GET
+        TickTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /trips/{tripId}/tick
+            Method: POST
+        ScheduledWatchCheck:
+          Type: Schedule
+          Properties:
+            Name: fogwatch-periodic-check
+            Description: Periodic EventBridge sweep to re-evaluate active watches.
+            Schedule: rate(5 minutes)
+            Enabled: true
+            Input: '{"source": "aws.events", "detail-type": "Scheduled Event"}'
+
+Outputs:
+  Region:
+    Description: Target AWS region
+    Value: !Ref AWS::Region
+  ApiUrl:
+    Description: HTTP API Gateway endpoint URL
+    Value: !Sub 'https://${FogWatchHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  TripsTableName:
+    Description: DynamoDB table storing trip watches
+    Value: !Ref TripsTable
+  AlertsTopicArn:
+    Description: SNS topic ARN for deduplicated LEAVE_NOW / AT_RISK alerts
+    Value: !Ref AlertsTopic

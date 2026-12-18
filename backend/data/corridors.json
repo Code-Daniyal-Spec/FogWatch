@@ -1,0 +1,93 @@
+{
+  "feed_status": "SIMULATED",
+  "corridors": [
+    {
+      "id": "12860",
+      "train_number": "12860",
+      "train_name": "Gitanjali Fog Special (Howrah - Kharagpur - Hijli Corridor)",
+      "region_label": "Eastern / South Eastern Fog Belt",
+      "feed_status": "SIMULATED",
+      "default_boarding_code": "HIJ",
+      "stops": [
+        { "code": "HWH", "name": "Howrah Jn", "offset_min": 0, "scheduled_time": "00:00" },
+        { "code": "SRC", "name": "Santragachi Jn", "offset_min": 18, "scheduled_time": "00:18" },
+        { "code": "ULB", "name": "Uluberia", "offset_min": 42, "scheduled_time": "00:42" },
+        { "code": "BZN", "name": "Bagnan", "offset_min": 60, "scheduled_time": "01:00" },
+        { "code": "MCA", "name": "Mecheda", "offset_min": 78, "scheduled_time": "01:18" },
+        { "code": "PKU", "name": "Panskura Jn", "offset_min": 96, "scheduled_time": "01:36" },
+        { "code": "BCK", "name": "Balichak", "offset_min": 115, "scheduled_time": "01:55" },
+        { "code": "KGP", "name": "Kharagpur Jn", "offset_min": 135, "scheduled_time": "02:15" },
+        { "code": "HIJ", "name": "Hijli", "offset_min": 150, "scheduled_time": "02:30" },
+        { "code": "BLDA", "name": "Belda", "offset_min": 182, "scheduled_time": "03:02" },
+        { "code": "BLS", "name": "Balasore", "offset_min": 235, "scheduled_time": "03:55" }
+      ]
+    },
+    {
+      "id": "12310",
+      "train_number": "12310",
+      "train_name": "Rajendra Nagar - New Delhi Dense Fog Corridor",
+      "region_label": "North India / NCR Fog Belt",
+      "feed_status": "SIMULATED",
+      "default_boarding_code": "NDLS",
+      "stops": [
+        { "code": "CNB", "name": "Kanpur Central", "offset_min": 0, "scheduled_time": "22:10" },
+        { "code": "ETW", "name": "Etawah Jn", "offset_min": 90, "scheduled_time": "23:40" },
+        { "code": "TDL", "name": "Tundla Jn", "offset_min": 145, "scheduled_time": "00:35" },
+        { "code": "ALJN", "name": "Aligarh Jn", "offset_min": 195, "scheduled_time": "01:25" },
+        { "code": "KRJ", "name": "Khurja Jn", "offset_min": 225, "scheduled_time": "01:55" },
+        { "code": "GZB", "name": "Ghaziabad", "offset_min": 265, "scheduled_time": "02:35" },
+        { "code": "NDLS", "name": "New Delhi", "offset_min": 310, "scheduled_time": "03:20" },
+        { "code": "SNP", "name": "Sonipat", "offset_min": 350, "scheduled_time": "04:00" },
+        { "code": "PNP", "name": "Panipat Jn", "offset_min": 385, "scheduled_time": "04:35" },
+        { "code": "UMB", "name": "Ambala Cantt", "offset_min": 455, "scheduled_time": "05:45" }
+      ]
+    }
+  ],
+  "fallback_trains": [
+    {
+      "train_number": "12004",
+      "train_name": "Lucknow Swarna Shatabdi (Leg 2)",
+      "origin": "NDLS",
+      "destination": "LKO",
+      "dep_min": 370,
+      "dep_time": "06:10",
+      "feed_status": "SIMULATED"
+    },
+    {
+      "train_number": "12420",
+      "train_name": "Gomti Express (Leg 2)",
+      "origin": "NDLS",
+      "destination": "LKO",
+      "dep_min": 405,
+      "dep_time": "06:45",
+      "feed_status": "SIMULATED"
+    },
+    {
+      "train_number": "12226",
+      "train_name": "Kaifiyat Fog Relief (Leg 2)",
+      "origin": "NDLS",
+      "destination": "AMH",
+      "dep_min": 440,
+      "dep_time": "07:20",
+      "feed_status": "SIMULATED"
+    },
+    {
+      "train_number": "12802",
+      "train_name": "Purushottam Express (Leg 2)",
+      "origin": "NDLS",
+      "destination": "KGP",
+      "dep_min": 495,
+      "dep_time": "08:15",
+      "feed_status": "SIMULATED"
+    },
+    {
+      "train_number": "12394",
+      "train_name": "Sampoorna Kranti Express (Leg 2)",
+      "origin": "NDLS",
+      "destination": "PNBE",
+      "dep_min": 555,
+      "dep_time": "09:15",
+      "feed_status": "SIMULATED"
+    }
+  ]
+}
