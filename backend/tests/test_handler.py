@@ -17,11 +17,15 @@ if "boto3" not in sys.modules:
     boto3_stub = MagicMock()
     botocore_stub = MagicMock()
 
+    class _StubBotoCoreError(Exception):
+        pass
+
     class _StubClientError(Exception):
         def __init__(self, error_response: dict[str, Any], operation_name: str):
             super().__init__(operation_name)
             self.response = error_response
 
+    botocore_stub.exceptions.BotoCoreError = _StubBotoCoreError
     botocore_stub.exceptions.ClientError = _StubClientError
     sys.modules["boto3"] = boto3_stub
     sys.modules["botocore"] = botocore_stub

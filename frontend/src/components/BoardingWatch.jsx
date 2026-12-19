@@ -2,14 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import corridorsData from '../data/corridors.json';
 import {
   createTrip,
+  estimateCommute,
   evaluateBoardingWatch,
+  getTrip,
   isRemoteApiConfigured,
   tickTrip,
 } from '../utils/api';
 import AlertChannelCard, { speakAlertText } from './AlertChannelCard';
 import DemoControls from './DemoControls';
 import LiveWeatherPill from './LiveWeatherPill';
-import { formatStatusLabel } from '../utils/statusLabels';
+import {
+  formatDataSourceLabel,
+  formatStatusLabel,
+  getDataSourceStyle,
+} from '../utils/statusLabels';
 
 function formatClockWithDelay(hhmm, delayMin) {
   if (!hhmm) return '--:--';
@@ -43,6 +49,12 @@ export default function BoardingWatch({
   const [lastUpdateAgeMin, setLastUpdateAgeMin] = useState(6);
 
   const [tripId, setTripId] = useState(null);
+  const [dataSource, setDataSource] = useState('SIMULATED');
+  const [providerName, setProviderName] = useState('simulator');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
+  const [commuteEstimate, setCommuteEstimate] = useState(null);
+  const [locationError, setLocationError] = useState('');
   const [alertSent, setAlertSent] = useState(false);
   const [alertBannerNotice, setAlertBannerNotice] = useState('');
   const [isAnimating, setIsAnimating] = useState(false);
@@ -129,10 +141,14 @@ export default function BoardingWatch({
       if (!tripId || overrideParams.forceNewTrip) {
         const created = await createTrip(createPayload);
         setTripId(created.trip.tripId);
+        setDataSource(created.data_source || created.trip?.data_source || 'SIMULATED');
+        setProviderName(created.provider || created.trip?.provider || 'simulator');
         setAlertSent(Boolean(created.trip.alert_sent));
         setAlertBannerNotice('');
       } else {
         const ticked = await tickTrip(tripId, tickPatch);
+        setDataSource(ticked.data_source || ticked.trip?.data_source || 'SIMULATED');
+        setProviderName(ticked.provider || ticked.trip?.provider || 'simulator');
         setAlertSent(Boolean(ticked.alert_sent));
         if (ticked.alert_triggered_now) {
           setAlertBannerNotice(
@@ -260,6 +276,59 @@ export default function BoardingWatch({
     timersRef.current.push(id);
   };
 
+  const handleSelectTrainPreset = (preset) => {
+    clearTimers();
+    setActivePreset('');
+    setCorridorId(preset.corridor_id);
+    setBoardingCode(preset.boarding_code);
+    setCurrentStopCode(preset.current_stop_code);
+    setRoadTravelMin(preset.road_travel_min);
+    setStationBufferMin(preset.station_buffer_min);
+    setDelayMin(preset.delay_min);
+    setLastUpdateAgeMin(6);
+    setAlertBannerNotice('');
+    setStatusNote(`Loaded ${preset.train_number} ${preset.name} (${preset.route}).`);
+
+    syncTripState({
+      forceNewTrip: true,
+      corridorId: preset.corridor_id,
+      boardingCode: preset.boarding_code,
+      currentStopCode: preset.current_stop_code,
+      roadTravelMin: preset.road_travel_min,
+      stationBufferMin: preset.station_buffer_min,
+      delayMin: preset.delay_min,
+      lastUpdateAgeMin: 6,
+    });
+  };
+
+  const handleRefreshLive = async () => {
+    if (!tripId || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const refreshed = await getTrip(tripId);
+      const nextSource = refreshed.data_source || refreshed.trip?.data_source || 'SIMULATED';
+      const nextProvider = refreshed.provider || refreshed.trip?.provider || 'simulator';
+      setDataSource(nextSource);
+      setProviderName(nextProvider);
+      if (refreshed.trip?.current_stop_code) {
+        setCurrentStopCode(refreshed.trip.current_stop_code);
+      }
+      if (typeof refreshed.trip?.delay_min === 'number') {
+        setDelayMin(refreshed.trip.delay_min);
+      }
+      if (typeof refreshed.trip?.last_update_age_min === 'number') {
+        setLastUpdateAgeMin(refreshed.trip.last_update_age_min);
+      }
+      setStatusNote(
+        `Refreshed train ${corridor.train_number} via ${formatDataSourceLabel(nextSource)} (${nextProvider}).`
+      );
+    } catch (err) {
+      setStatusNote(err.message);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     if (!pendingPreset) return;
     if (pendingPreset.name === 'hijli') {
@@ -268,13 +337,67 @@ export default function BoardingWatch({
     } else if (pendingPreset.name === 'delhi') {
       handleRunDelhiRushDemo();
       onConsumePreset();
+    } else if (pendingPreset.name === 'train_preset' && pendingPreset.payload) {
+      handleSelectTrainPreset(pendingPreset.payload);
+      onConsumePreset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPreset]);
 
+  const handleUseMyLocation = () => {
+    setLocationError('');
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setLocationError('Geolocation is not supported by this browser. Use the slider below.');
+      return;
+    }
+
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const result = await estimateCommute(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            boardingCode
+          );
+          clearTimers();
+          setActivePreset('');
+          const sliderVal = Math.max(15, Math.min(120, Number(result.commute_minutes) || 35));
+          setRoadTravelMin(sliderVal);
+          setCommuteEstimate(result);
+          setStatusNote(
+            result.traffic_aware
+              ? `Live traffic commute to ${boardingStop.name}: ${result.distance_km} km (${result.commute_minutes} min).`
+              : `Estimated commute to ${boardingStop.name}: ~${result.distance_km} km (~${result.commute_minutes} min fallback).`
+          );
+          await syncTripState({ roadTravelMin: sliderVal });
+        } catch (err) {
+          setLocationError(
+            err?.message || 'Unable to estimate commute right now. Use the slider below.'
+          );
+        } finally {
+          setIsLocating(false);
+        }
+      },
+      (err) => {
+        setIsLocating(false);
+        if (err.code === 1) {
+          setLocationError('Location permission denied — adjust commute manually.');
+        } else if (err.code === 3) {
+          setLocationError('Location request timed out — adjust commute manually.');
+        } else {
+          setLocationError('Location unavailable — adjust commute manually.');
+        }
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  };
+
   const handleCorridorChange = (nextId) => {
     clearTimers();
     setActivePreset('');
+    setCommuteEstimate(null);
+    setLocationError('');
     const next = corridors.find((c) => c.id === nextId) || corridors[0];
     setCorridorId(next.id);
     setBoardingCode(next.default_boarding_code);
@@ -388,6 +511,8 @@ export default function BoardingWatch({
                   onChange={(e) => {
                     clearTimers();
                     setActivePreset('');
+                    setCommuteEstimate(null);
+                    setLocationError('');
                     setBoardingCode(e.target.value);
                     syncTripState({ boardingCode: e.target.value });
                   }}
@@ -402,23 +527,34 @@ export default function BoardingWatch({
               </div>
 
               <div className="border-t border-[#E2E4E0] pt-4">
-                <div className="mb-1.5 flex items-center justify-between text-xs">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold uppercase tracking-wider text-[#526066]">
                     Commute Travel Time
                   </span>
-                  <span className="font-mono text-sm font-bold text-[#141E22]">
-                    {roadTravelMin} min
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleUseMyLocation}
+                      disabled={isLocating}
+                      className="whitespace-nowrap rounded-md border border-[#E2E4E0] bg-[#F7F7F4] px-2 py-0.5 text-[11px] font-semibold text-[#141E22] transition hover:bg-[#ECEEE9] disabled:opacity-50"
+                    >
+                      {isLocating ? 'Locating...' : 'Use My Location (Live Traffic)'}
+                    </button>
+                    <span className="font-mono text-sm font-bold text-[#141E22]">
+                      {roadTravelMin} min
+                    </span>
+                  </div>
                 </div>
                 <input
                   type="range"
                   min={15}
                   max={120}
-                  step={5}
+                  step={1}
                   value={roadTravelMin}
                   onChange={(e) => {
                     clearTimers();
                     setActivePreset('');
+                    setCommuteEstimate(null);
                     setRoadTravelMin(Number(e.target.value));
                   }}
                   onMouseUp={() => syncTripState()}
@@ -430,6 +566,24 @@ export default function BoardingWatch({
                   <span>75m Fog Rush</span>
                   <span>120m</span>
                 </div>
+                {commuteEstimate && (
+                  <div className="mt-2">
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                        commuteEstimate.traffic_aware
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : 'border-[#E2E4E0] bg-[#F7F7F4] text-[#526066]'
+                      }`}
+                    >
+                      {commuteEstimate.traffic_aware
+                        ? `${commuteEstimate.distance_km} km · ${commuteEstimate.commute_minutes} min (Live Traffic)`
+                        : `~${commuteEstimate.distance_km} km · ~${commuteEstimate.commute_minutes} min (Est. Fallback)`}
+                    </span>
+                  </div>
+                )}
+                {locationError && (
+                  <p className="mt-1.5 text-xs text-amber-800">{locationError}</p>
+                )}
               </div>
 
               <div>
@@ -507,6 +661,14 @@ export default function BoardingWatch({
                   {formatStatusLabel(evaluation.state)}
                 </span>
                 <span
+                  className={`inline-flex items-center rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${getDataSourceStyle(
+                    dataSource
+                  )}`}
+                  title={`Provider: ${providerName}`}
+                >
+                  Source: {formatDataSourceLabel(dataSource)}
+                </span>
+                <span
                   className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-semibold ${
                     isStale
                       ? 'border-amber-300 bg-amber-50 text-amber-900'
@@ -515,6 +677,14 @@ export default function BoardingWatch({
                 >
                   {isStale ? formatStatusLabel('LOW_STALE') : formatStatusLabel('HIGH')} ({lastUpdateAgeMin}m old)
                 </span>
+                <button
+                  type="button"
+                  onClick={handleRefreshLive}
+                  disabled={!tripId || isRefreshing}
+                  className="ml-auto whitespace-nowrap rounded-md border border-[#E2E4E0] bg-white px-2.5 py-1 text-xs font-semibold text-[#141E22] transition hover:bg-[#ECEEE9] disabled:opacity-50"
+                >
+                  {isRefreshing ? 'Refreshing...' : 'Refresh Live'}
+                </button>
               </div>
 
               <h3 className="mt-3 text-2xl font-bold tracking-tight text-[#141E22] md:text-3xl">
@@ -693,11 +863,13 @@ export default function BoardingWatch({
         </div>
       </div>
 
-      {/* Bottom 3. Simulate Winter Fog Bar */}
+      {/* Bottom Live Demo Presets & 3. Simulate Winter Fog Bar */}
       <DemoControls
         mode="boarding"
         isAnimating={isAnimating}
         activePreset={activePreset}
+        activeTrainPresetId={corridor.id}
+        onSelectTrainPreset={handleSelectTrainPreset}
         onRunHijliDemo={handleRunHijliDemo}
         onStopAnimation={clearTimers}
         onRunDelhiRushDemo={handleRunDelhiRushDemo}

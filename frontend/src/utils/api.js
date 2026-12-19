@@ -1,4 +1,5 @@
 import corridorsData from '../data/corridors.json';
+import { getStationCoordinates } from '../weather';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const STALE_UPDATE_THRESHOLD_MIN = 45;
@@ -215,7 +216,7 @@ export async function createTrip(payload) {
   };
   const evaluation = evaluateLocalTrip(trip);
   localTripStore.set(tripId, trip);
-  return { trip, evaluation };
+  return { trip, evaluation, data_source: 'SIMULATED', provider: 'simulator' };
 }
 
 export async function getTrip(tripId) {
@@ -227,7 +228,12 @@ export async function getTrip(tripId) {
   if (!trip) {
     throw new Error(`Trip '${tripId}' not found`);
   }
-  return { trip, evaluation: evaluateLocalTrip(trip) };
+  return {
+    trip,
+    evaluation: evaluateLocalTrip(trip),
+    data_source: 'SIMULATED',
+    provider: 'simulator',
+  };
 }
 
 export async function tickTrip(tripId, patch) {
@@ -255,7 +261,47 @@ export async function tickTrip(tripId, patch) {
   return {
     trip: updated,
     evaluation,
+    data_source: 'SIMULATED',
+    provider: 'simulator',
     alert_triggered_now: alertTriggeredNow,
     alert_sent: updated.alert_sent,
+  };
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  return 6371.0088 * c;
+}
+
+export async function estimateCommute(originLat, originLon, stationCode) {
+  if (API_BASE_URL) {
+    return requestJson(`${API_BASE_URL}/commute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        origin_lat: originLat,
+        origin_lon: originLon,
+        station_code: stationCode,
+      }),
+    });
+  }
+
+  const target = getStationCoordinates(stationCode);
+  const straightKm = haversineKm(originLat, originLon, target.lat, target.lon);
+  const roadKm = straightKm * 1.35;
+  const rawMin = (roadKm / 32.0) * 60.0;
+  const commuteMinutes = Math.max(5, Math.min(240, Math.round(rawMin)));
+
+  return {
+    commute_minutes: commuteMinutes,
+    distance_km: Number(roadKm.toFixed(1)),
+    source: 'HAVERSINE_FALLBACK',
+    traffic_aware: false,
   };
 }

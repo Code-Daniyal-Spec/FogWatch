@@ -3,10 +3,15 @@ import corridorsData from '../data/corridors.json';
 import {
   createTrip,
   evaluateConnectionWatch,
+  getTrip,
   isRemoteApiConfigured,
   tickTrip,
 } from '../utils/api';
-import { formatStatusLabel } from '../utils/statusLabels';
+import {
+  formatDataSourceLabel,
+  formatStatusLabel,
+  getDataSourceStyle,
+} from '../utils/statusLabels';
 import AlertChannelCard, { speakAlertText } from './AlertChannelCard';
 import DemoControls from './DemoControls';
 import LiveWeatherPill from './LiveWeatherPill';
@@ -52,6 +57,9 @@ export default function ConnectionWatch({
   const [activePreset, setActivePreset] = useState('normal');
 
   const [tripId, setTripId] = useState(null);
+  const [dataSource, setDataSource] = useState('SIMULATED');
+  const [providerName, setProviderName] = useState('simulator');
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [alertSent, setAlertSent] = useState(false);
   const [alertNotice, setAlertNotice] = useState('');
 
@@ -125,10 +133,14 @@ export default function ConnectionWatch({
       if (!tripId || override.forceNew) {
         const res = await createTrip(createPayload);
         setTripId(res.trip.tripId);
+        setDataSource(res.data_source || res.trip?.data_source || 'SIMULATED');
+        setProviderName(res.provider || res.trip?.provider || 'simulator');
         setAlertSent(Boolean(res.trip.alert_sent));
         setAlertNotice('');
       } else {
         const res = await tickTrip(tripId, tickPatch);
+        setDataSource(res.data_source || res.trip?.data_source || 'SIMULATED');
+        setProviderName(res.provider || res.trip?.provider || 'simulator');
         setAlertSent(Boolean(res.alert_sent));
         if (res.alert_triggered_now) {
           setAlertNotice(
@@ -138,6 +150,31 @@ export default function ConnectionWatch({
       }
     } catch {
       // Local evaluation renders cleanly as fallback
+    }
+  };
+
+  const handleRefreshLive = async () => {
+    if (!tripId || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const refreshed = await getTrip(tripId);
+      const nextSource = refreshed.data_source || refreshed.trip?.data_source || 'SIMULATED';
+      const nextProvider = refreshed.provider || refreshed.trip?.provider || 'simulator';
+      setDataSource(nextSource);
+      setProviderName(nextProvider);
+      if (typeof refreshed.trip?.delay_min === 'number') {
+        setDelayMin(refreshed.trip.delay_min);
+      }
+      if (typeof refreshed.trip?.last_update_age_min === 'number') {
+        setLastUpdateAgeMin(refreshed.trip.last_update_age_min);
+      }
+      setAlertNotice(
+        `Refreshed Leg 1 via ${formatDataSourceLabel(nextSource)} (${nextProvider}).`
+      );
+    } catch (err) {
+      setAlertNotice(err.message);
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
@@ -499,6 +536,14 @@ export default function ConnectionWatch({
                   {formatStatusLabel(evaluation.state)}
                 </span>
                 <span
+                  className={`inline-flex items-center rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${getDataSourceStyle(
+                    dataSource
+                  )}`}
+                  title={`Provider: ${providerName}`}
+                >
+                  Source: {formatDataSourceLabel(dataSource)}
+                </span>
+                <span
                   className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-semibold ${
                     evaluation.confidence === 'LOW_STALE'
                       ? 'border-amber-300 bg-amber-50 text-amber-900'
@@ -510,6 +555,14 @@ export default function ConnectionWatch({
                     : formatStatusLabel('HIGH')}{' '}
                   ({lastUpdateAgeMin}m old)
                 </span>
+                <button
+                  type="button"
+                  onClick={handleRefreshLive}
+                  disabled={!tripId || isRefreshing}
+                  className="ml-auto whitespace-nowrap rounded-md border border-[#E2E4E0] bg-white px-2.5 py-1 text-xs font-semibold text-[#141E22] transition hover:bg-[#ECEEE9] disabled:opacity-50"
+                >
+                  {isRefreshing ? 'Refreshing...' : 'Refresh Live'}
+                </button>
               </div>
 
               <h3 className="mt-3 text-2xl font-bold tracking-tight text-[#141E22] md:text-3xl">
@@ -681,11 +734,13 @@ export default function ConnectionWatch({
         </div>
       </div>
 
-      {/* Bottom 3. Simulate Winter Fog Bar */}
+      {/* Bottom Live Demo Presets & 3. Simulate Winter Fog Bar */}
       <DemoControls
         mode="connection"
         isAnimating={false}
         activePreset={activePreset}
+        activeTrainPresetId=""
+        onSelectTrainPreset={(preset) => onSwitchToBoardingPreset('train_preset', preset)}
         onRunHijliDemo={() => onSwitchToBoardingPreset('hijli')}
         onStopAnimation={() => {}}
         onRunDelhiRushDemo={() => onSwitchToBoardingPreset('delhi')}

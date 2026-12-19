@@ -92,6 +92,11 @@ Resources:
               Action:
                 - sns:Publish
               Resource: !Ref AlertsTopic
+            - Sid: LeastPrivilegeGeoRoutes
+              Effect: Allow
+              Action:
+                - geo-routes:CalculateRoutes
+              Resource: '*'
       Events:
         CreateTrip:
           Type: HttpApi
@@ -110,6 +115,12 @@ Resources:
           Properties:
             ApiId: !Ref FogWatchHttpApi
             Path: /trips/{tripId}/tick
+            Method: POST
+        EstimateCommute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /commute
             Method: POST
         ScheduledWatchCheck:
           Type: Schedule

@@ -9,9 +9,9 @@ export default function DemoView() {
   const [pendingPreset, setPendingPreset] = useState(null);
   const remoteApi = isRemoteApiConfigured();
 
-  const triggerPreset = (targetMode, name) => {
+  const triggerPreset = (targetMode, name, payload = null) => {
     setMode(targetMode);
-    setPendingPreset({ name, nonce: Date.now() });
+    setPendingPreset({ name, payload, nonce: Date.now() });
   };
 
   return (
@@ -23,16 +23,13 @@ export default function DemoView() {
             <h1 className="text-3xl font-bold tracking-tight text-[#141E22]">
               Interactive Live Demo
             </h1>
-            <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-800">
-              SIMULATED TRAIN FEED
-            </span>
             <span className="rounded-md border border-[#E2E4E0] bg-white px-2 py-0.5 font-mono text-[11px] text-[#526066]">
-              {remoteApi ? 'AWS HTTP API' : 'LOCAL MOCK ENGINE'}
+              {remoteApi ? 'AWS HTTP API (ap-southeast-2)' : 'LOCAL MOCK ENGINE'}
             </span>
           </div>
           <p className="mt-1.5 text-base text-[#526066]">
-            Adjust commute lead times, inspect physical upstream checkpoints, and simulate winter fog
-            delays or stale telemetry.
+            Adjust commute lead times, inspect physical upstream checkpoints, and test live provider
+            fallback or winter fog scenarios.
           </p>
         </div>
 
@@ -85,7 +82,7 @@ export default function DemoView() {
           onToggleVoice={setVoiceEnabled}
           pendingPreset={pendingPreset}
           onConsumePreset={() => setPendingPreset(null)}
-          onSwitchToBoardingPreset={(name) => triggerPreset('boarding', name)}
+          onSwitchToBoardingPreset={(name, payload) => triggerPreset('boarding', name, payload)}
         />
       )}
     </div>

@@ -6,6 +6,7 @@ import json
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -15,9 +16,13 @@ import boto3
 from botocore.exceptions import ClientError
 
 try:
+    from commute import estimate_commute
     from engine import evaluate_boarding_watch, evaluate_connection_watch
+    from providers import fetch_live_train_status
 except ImportError:
+    from backend.commute import estimate_commute
     from backend.engine import evaluate_boarding_watch, evaluate_connection_watch
+    from backend.providers import fetch_live_train_status
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "corridors.json"
 DEFAULT_TTL_SECONDS = 86400
@@ -154,6 +159,22 @@ def _require_station_code(corridor: dict[str, Any], code: Any, field_name: str) 
     return normalized
 
 
+def _age_minutes_from_iso(iso_str: str | None, now_epoch: int) -> int:
+    """Return non-negative age in minutes from an ISO-8601 timestamp."""
+    if not iso_str or not isinstance(iso_str, str):
+        return 0
+    normalized = iso_str.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        return 0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(0, int((now_epoch - int(dt.timestamp())) // 60))
+
+
 def _evaluate_trip_item(trip: dict[str, Any]) -> dict[str, Any]:
     """Run pure engine evaluation against a stored or incoming trip record."""
     mode = trip["mode"]
@@ -186,6 +207,106 @@ def _evaluate_trip_item(trip: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unsupported mode: {mode}")
 
 
+def _refresh_trip_with_provider(trip: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Refresh trip telemetry through the 4-tier live provider chain.
+
+    Returns (live_status, evaluation, should_persist).
+    """
+    now_epoch = int(time.time())
+    mode = trip["mode"]
+    should_persist = False
+
+    if mode == "boarding":
+        corridor = _find_corridor(trip["corridor_id"])
+        if corridor is None:
+            raise ValueError(f"Unknown corridor_id: {trip['corridor_id']}")
+        valid_codes = {stop["code"] for stop in corridor["stops"]}
+
+        live_status = fetch_live_train_status(
+            corridor["train_number"],
+            cached_trip=trip,
+            simulated_fallback={
+                "current_stop_code": trip["current_stop_code"],
+                "delay_min": trip["delay_min"],
+            },
+            now_epoch=now_epoch,
+        )
+
+        source = live_status["source"]
+        station_code = live_status.get("current_station_code", "")
+        if source == "LIVE_API" and station_code in valid_codes:
+            trip["current_stop_code"] = station_code
+            trip["delay_min"] = min(720, max(0, int(live_status["delay_minutes"])))
+            trip["last_update_age_min"] = 0
+            trip["cached_telemetry"] = {
+                "current_station_code": station_code,
+                "delay_minutes": trip["delay_min"],
+                "last_updated_iso": live_status["last_updated_iso"],
+                "cached_at_epoch": now_epoch,
+            }
+            trip["data_source"] = "LIVE_API"
+            trip["provider"] = live_status["provider"]
+            should_persist = True
+        elif source in ("CACHED", "STALE") and station_code in valid_codes:
+            age_min = _age_minutes_from_iso(live_status.get("last_updated_iso"), now_epoch)
+            if source == "STALE" and age_min <= 45:
+                age_min = 46
+            trip["current_stop_code"] = station_code
+            trip["delay_min"] = min(720, max(0, int(live_status["delay_minutes"])))
+            trip["last_update_age_min"] = min(1440, age_min)
+            trip["data_source"] = source
+            trip["provider"] = live_status["provider"]
+        else:
+            live_status = {
+                **live_status,
+                "current_station_code": trip["current_stop_code"],
+                "delay_minutes": int(trip["delay_min"]),
+                "source": "SIMULATED",
+                "provider": "simulator",
+            }
+            trip["data_source"] = "SIMULATED"
+            trip["provider"] = "simulator"
+    else:
+        train_number = str(trip.get("leg1_train_number") or "18478")
+        live_status = fetch_live_train_status(
+            train_number,
+            cached_trip=trip,
+            simulated_fallback={
+                "current_station_code": "BSP",
+                "delay_min": trip["delay_min"],
+            },
+            now_epoch=now_epoch,
+        )
+        source = live_status["source"]
+        if source == "LIVE_API":
+            trip["delay_min"] = min(720, max(0, int(live_status["delay_minutes"])))
+            trip["last_update_age_min"] = 0
+            trip["cached_telemetry"] = {
+                "current_station_code": live_status["current_station_code"],
+                "delay_minutes": trip["delay_min"],
+                "last_updated_iso": live_status["last_updated_iso"],
+                "cached_at_epoch": now_epoch,
+            }
+            trip["data_source"] = "LIVE_API"
+            trip["provider"] = live_status["provider"]
+            should_persist = True
+        elif source in ("CACHED", "STALE"):
+            age_min = _age_minutes_from_iso(live_status.get("last_updated_iso"), now_epoch)
+            if source == "STALE" and age_min <= 45:
+                age_min = 46
+            trip["delay_min"] = min(720, max(0, int(live_status["delay_minutes"])))
+            trip["last_update_age_min"] = min(1440, age_min)
+            trip["data_source"] = source
+            trip["provider"] = live_status["provider"]
+        else:
+            trip["data_source"] = "SIMULATED"
+            trip["provider"] = "simulator"
+
+    evaluation = _evaluate_trip_item(trip)
+    trip["last_evaluation"] = evaluation
+    return live_status, evaluation, should_persist
+
+
 def _publish_alert(trip: dict[str, Any], evaluation: dict[str, Any]) -> bool:
     """Publish an SNS alert when FOGWATCH_ALERTS_TOPIC_ARN is configured."""
     topic_arn = os.environ.get("FOGWATCH_ALERTS_TOPIC_ARN", "").strip()
@@ -196,7 +317,9 @@ def _publish_alert(trip: dict[str, Any], evaluation: dict[str, Any]) -> bool:
     payload = {
         "tripId": trip["tripId"],
         "mode": trip["mode"],
-        "feed_status": "SIMULATED",
+        "feed_status": trip.get("data_source", "SIMULATED"),
+        "data_source": trip.get("data_source", "SIMULATED"),
+        "provider": trip.get("provider", "simulator"),
         "state": evaluation["state"],
         "confidence": evaluation["confidence"],
         "reason": evaluation["reason"],
@@ -252,6 +375,8 @@ def _handle_create_trip(body: dict[str, Any]) -> dict[str, Any]:
             "tripId": trip_id,
             "mode": "boarding",
             "feed_status": "SIMULATED",
+            "data_source": "SIMULATED",
+            "provider": "simulator",
             "corridor_id": corridor["id"],
             "boarding_code": boarding_code,
             "road_travel_min": road_travel_min,
@@ -278,11 +403,15 @@ def _handle_create_trip(body: dict[str, Any]) -> dict[str, Any]:
         last_update_age_min = _require_int_range(
             body.get("last_update_age_min", 5), "last_update_age_min", 0, 1440
         )
+        leg1_train_number = str(body.get("leg1_train_number", "18478")).strip() or "18478"
 
         trip = {
             "tripId": trip_id,
             "mode": "connection",
             "feed_status": "SIMULATED",
+            "data_source": "SIMULATED",
+            "provider": "simulator",
+            "leg1_train_number": leg1_train_number,
             "leg1_arr_min": leg1_arr_min,
             "leg2_dep_min": leg2_dep_min,
             "transfer_min": transfer_min,
@@ -298,22 +427,118 @@ def _handle_create_trip(body: dict[str, Any]) -> dict[str, Any]:
     trip["last_evaluation"] = evaluation
 
     _get_table().put_item(Item=_to_ddb_safe(trip))
-    return _response(201, {"trip": trip, "evaluation": evaluation})
+    return _response(
+        201,
+        {
+            "trip": trip,
+            "evaluation": evaluation,
+            "data_source": trip["data_source"],
+            "provider": trip["provider"],
+        },
+    )
 
 
 def _handle_get_trip(trip_id: str) -> dict[str, Any]:
-    """Fetch a trip from DynamoDB and recompute its current evaluation."""
+    """Fetch a trip from DynamoDB, refresh via provider chain, and return evaluation."""
     if not trip_id or not trip_id.strip():
         return _response(400, {"error": "Missing tripId"})
 
-    result = _get_table().get_item(Key={"tripId": trip_id})
+    table = _get_table()
+    result = table.get_item(Key={"tripId": trip_id})
     item = result.get("Item")
     if not item:
         return _response(404, {"error": f"Trip '{trip_id}' not found"})
 
     trip = _to_json_safe(item)
-    evaluation = _evaluate_trip_item(trip)
-    return _response(200, {"trip": trip, "evaluation": evaluation})
+    live_status, evaluation, should_persist = _refresh_trip_with_provider(trip)
+
+    if should_persist:
+        trip["updated_at"] = int(time.time())
+        table.put_item(Item=_to_ddb_safe(trip))
+
+    return _response(
+        200,
+        {
+            "trip": trip,
+            "evaluation": evaluation,
+            "live_status": live_status,
+            "data_source": trip["data_source"],
+            "provider": trip["provider"],
+        },
+    )
+
+
+def _handle_refresh_trip(trip_id: str) -> dict[str, Any]:
+    """Explicitly refresh a trip via the live provider chain and deduplicate alerts."""
+    if not trip_id or not trip_id.strip():
+        return _response(400, {"error": "Missing tripId"})
+
+    table = _get_table()
+    result = table.get_item(Key={"tripId": trip_id})
+    item = result.get("Item")
+    if not item:
+        return _response(404, {"error": f"Trip '{trip_id}' not found"})
+
+    trip = _to_json_safe(item)
+    live_status, evaluation, should_persist = _refresh_trip_with_provider(trip)
+
+    is_alert_state = evaluation["state"] in ("LEAVE_NOW", "AT_RISK")
+    already_sent = bool(trip.get("alert_sent", False))
+    alert_triggered_now = False
+    if is_alert_state and not already_sent:
+        _publish_alert(trip, evaluation)
+        trip["alert_sent"] = True
+        alert_triggered_now = True
+        should_persist = True
+
+    if should_persist:
+        trip["updated_at"] = int(time.time())
+        table.put_item(Item=_to_ddb_safe(trip))
+
+    return _response(
+        200,
+        {
+            "trip": trip,
+            "evaluation": evaluation,
+            "live_status": live_status,
+            "data_source": trip["data_source"],
+            "provider": trip["provider"],
+            "alert_triggered_now": alert_triggered_now,
+            "alert_sent": trip["alert_sent"],
+        },
+    )
+
+
+def _handle_estimate_commute(body: dict[str, Any]) -> dict[str, Any]:
+    """Estimate live-traffic driving commute via Amazon Location Routes V2 with fallback."""
+    if "origin_lat" not in body or "origin_lon" not in body or "station_code" not in body:
+        return _response(
+            400,
+            {"error": "origin_lat, origin_lon, and station_code are required"},
+        )
+    result = estimate_commute(
+        origin_lat=body["origin_lat"],
+        origin_lon=body["origin_lon"],
+        station_code=body["station_code"],
+    )
+    return _response(200, result)
+
+
+def _handle_train_live_status(train_number: str) -> dict[str, Any]:
+    """Serve a direct live-check request through the 4-tier provider chain."""
+    cleaned = train_number.strip()
+    if not cleaned or not cleaned.isdigit() or len(cleaned) != 5:
+        return _response(400, {"error": "trainNumber must be a 5-digit train number"})
+
+    live_status = fetch_live_train_status(cleaned)
+    return _response(
+        200,
+        {
+            **live_status,
+            "data_source": live_status["source"],
+            "provider": live_status["provider"],
+        },
+    )
 
 
 def _handle_tick_trip(trip_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -376,6 +601,9 @@ def _handle_tick_trip(trip_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 body["last_update_age_min"], "last_update_age_min", 0, 1440
             )
 
+    trip["data_source"] = "SIMULATED"
+    trip["provider"] = "simulator"
+
     evaluation = _evaluate_trip_item(trip)
     is_alert_state = evaluation["state"] in ("LEAVE_NOW", "AT_RISK")
     already_sent = bool(trip.get("alert_sent", False))
@@ -395,6 +623,8 @@ def _handle_tick_trip(trip_id: str, body: dict[str, Any]) -> dict[str, Any]:
         {
             "trip": trip,
             "evaluation": evaluation,
+            "data_source": trip["data_source"],
+            "provider": trip["provider"],
             "alert_triggered_now": alert_triggered_now,
             "alert_sent": trip["alert_sent"],
         },
@@ -415,14 +645,15 @@ def _handle_scheduled_check() -> dict[str, Any]:
             if "mode" not in trip:
                 continue
             checked += 1
-            evaluation = _evaluate_trip_item(trip)
+            _, evaluation, should_persist = _refresh_trip_with_provider(trip)
             if evaluation["state"] in ("LEAVE_NOW", "AT_RISK") and not trip.get("alert_sent", False):
                 _publish_alert(trip, evaluation)
                 trip["alert_sent"] = True
-                trip["last_evaluation"] = evaluation
+                alerts_sent += 1
+                should_persist = True
+            if should_persist:
                 trip["updated_at"] = int(time.time())
                 table.put_item(Item=_to_ddb_safe(trip))
-                alerts_sent += 1
 
     return {"status": "ok", "checked": checked, "alerts_sent": alerts_sent}
 
@@ -448,13 +679,23 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return _response(204)
 
     try:
+        if method == "POST" and raw_path.rstrip("/") == "/commute":
+            body = _parse_body(event)
+            return _handle_estimate_commute(body)
+
         if method == "POST" and raw_path.rstrip("/") == "/trips":
             body = _parse_body(event)
             return _handle_create_trip(body)
 
-        if method == "GET" and raw_path.startswith("/trips/"):
-            trip_id = path_params.get("tripId") or raw_path.rstrip("/").split("/")[-1]
-            return _handle_get_trip(trip_id)
+        if method == "GET" and raw_path.startswith("/trains/") and raw_path.rstrip("/").endswith("/status"):
+            parts = [p for p in raw_path.split("/") if p]
+            train_no = path_params.get("trainNumber") or (parts[1] if len(parts) >= 3 else "")
+            return _handle_train_live_status(train_no)
+
+        if method == "POST" and raw_path.startswith("/trips/") and raw_path.rstrip("/").endswith("/refresh"):
+            parts = [p for p in raw_path.split("/") if p]
+            trip_id = path_params.get("tripId") or (parts[1] if len(parts) >= 3 else "")
+            return _handle_refresh_trip(trip_id)
 
         if method == "POST" and raw_path.startswith("/trips/") and raw_path.rstrip("/").endswith("/tick"):
             parts = [p for p in raw_path.split("/") if p]
@@ -463,6 +704,10 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 return _response(400, {"error": "Missing tripId in path"})
             body = _parse_body(event)
             return _handle_tick_trip(trip_id, body)
+
+        if method == "GET" and raw_path.startswith("/trips/"):
+            trip_id = path_params.get("tripId") or raw_path.rstrip("/").split("/")[-1]
+            return _handle_get_trip(trip_id)
 
         return _response(404, {"error": f"Route not found: {method} {raw_path}"})
     except ValueError as exc:
