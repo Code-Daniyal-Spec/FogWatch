@@ -1,8 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import DemoView from './components/DemoView';
 import HowToUseView from './components/HowToUseView';
 import LandingView from './components/LandingView';
 import Navbar from './components/Navbar';
+import {
+  getSession,
+  handleAuthCallback,
+  isAuthConfigured,
+  signOut,
+  startSignIn,
+} from './utils/auth';
 
 function normalizePathname(pathname) {
   if (pathname === '/demo') return '/demo';
@@ -11,9 +18,33 @@ function normalizePathname(pathname) {
 }
 
 export default function App() {
-  // Intentionally ignore window.location.search (query parameters are never trusted for trip state).
+  // Query parameters are only inspected by handleAuthCallback for OAuth PKCE (?code&state);
+  // trip parameters, trigger stations, and alert states never read URL query strings.
   const [route, setRoute] = useState(() => normalizePathname(window.location.pathname));
   const [activeSection, setActiveSection] = useState('overview');
+  const [user, setUser] = useState(() => getSession());
+  const [authNotice, setAuthNotice] = useState('');
+  const authCallbackRanRef = useRef(false);
+
+  useEffect(() => {
+    if (authCallbackRanRef.current) return;
+    authCallbackRanRef.current = true;
+
+    handleAuthCallback().then((result) => {
+      if (result.user) {
+        setUser(result.user);
+      }
+      if (result.error) {
+        setAuthNotice(result.error);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!authNotice) return undefined;
+    const timer = setTimeout(() => setAuthNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [authNotice]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -52,6 +83,27 @@ export default function App() {
     return () => window.removeEventListener('scroll', updateFromScroll);
   }, [route]);
 
+  const handleSignIn = async () => {
+    if (!isAuthConfigured()) {
+      setAuthNotice('Cognito auth not configured in this environment — continuing in Guest Demo mode');
+      return;
+    }
+    try {
+      const res = await startSignIn();
+      if (!res?.ok && res?.message) {
+        setAuthNotice(res.message);
+      }
+    } catch (err) {
+      console.error('[FogWatch Auth] Sign-in launch failed:', err);
+      setAuthNotice('Unable to launch Cognito Hosted UI — continuing in Guest Demo mode');
+    }
+  };
+
+  const handleSignOut = () => {
+    setUser(null);
+    signOut();
+  };
+
   const handleNavigate = (targetPath, sectionId = null) => {
     const normalized = normalizePathname(targetPath);
     if (window.location.pathname !== normalized) {
@@ -81,7 +133,33 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F7F4] text-[#141E22]">
-      <Navbar route={route} activeSection={activeSection} onNavigate={handleNavigate} />
+      <Navbar
+        route={route}
+        activeSection={activeSection}
+        onNavigate={handleNavigate}
+        user={user}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
+
+      {authNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex max-w-md items-start gap-3 rounded-xl border border-[#E2E4E0] bg-white px-4 py-3 text-sm text-[#141E22] shadow-lg"
+        >
+          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+          <p className="leading-snug text-[#141E22]">{authNotice}</p>
+          <button
+            type="button"
+            onClick={() => setAuthNotice('')}
+            aria-label="Dismiss notification"
+            className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-[#526066] hover:bg-[#F7F7F4] hover:text-[#141E22]"
+          >
+            Close
+          </button>
+        </div>
+      )}
 
       <main>
         {route === '/demo' ? (
@@ -89,7 +167,12 @@ export default function App() {
         ) : route === '/how-to-use' ? (
           <HowToUseView onNavigate={handleNavigate} />
         ) : (
-          <LandingView onNavigate={handleNavigate} />
+          <LandingView
+            onNavigate={handleNavigate}
+            user={user}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+          />
         )}
       </main>
 

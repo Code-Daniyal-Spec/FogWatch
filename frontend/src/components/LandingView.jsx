@@ -100,7 +100,7 @@ const HONESTY_ITEMS = [
   },
 ];
 
-export default function LandingView({ onNavigate }) {
+export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
   return (
     <div>
       {/* Band 1 — Hero (#F7F7F4) */}
@@ -124,13 +124,30 @@ export default function LandingView({ onNavigate }) {
               >
                 See the live demo
               </button>
+              {user ? (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-3.5 text-base font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                >
+                  Sign Out ({user.name || user.email})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-6 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+                >
+                  Sign In
+                </button>
+              )}
               <a
                 href="#how-it-works"
                 onClick={(e) => {
                   e.preventDefault();
                   onNavigate('/', 'how-it-works');
                 }}
-                className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-7 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+                className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-6 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
               >
                 How it works
               </a>

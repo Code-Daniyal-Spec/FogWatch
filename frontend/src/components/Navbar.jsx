@@ -1,6 +1,13 @@
 import React from 'react';
 
-export default function Navbar({ route, activeSection, onNavigate }) {
+export default function Navbar({
+  route,
+  activeSection,
+  onNavigate,
+  user,
+  onSignIn,
+  onSignOut,
+}) {
   const isDemo = route === '/demo';
   const isHowToUse = route === '/how-to-use';
   const isHowItWorks = route === '/' && activeSection === 'how-it-works';
@@ -10,6 +17,8 @@ export default function Navbar({ route, activeSection, onNavigate }) {
     active
       ? 'whitespace-nowrap rounded-md bg-[#E9EBE6] px-3 py-1.5 text-base lg:text-[17px] font-semibold text-[#141E22] transition'
       : 'whitespace-nowrap rounded-md px-3 py-1.5 text-base lg:text-[17px] font-medium text-[#526066] transition hover:text-[#141E22]';
+
+  const userLabel = user ? user.email || user.name : '';
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E4E0] bg-[#F7F7F4]/95 backdrop-blur">
@@ -87,15 +96,32 @@ export default function Navbar({ route, activeSection, onNavigate }) {
         </nav>
 
         <div className="flex items-center gap-2.5">
-          {isDemo || isHowToUse ? (
+          {user ? (
+            <>
+              <span
+                className="hidden max-w-[180px] truncate rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-emerald-900 sm:inline-block"
+                title={userLabel}
+              >
+                {userLabel}
+              </span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="whitespace-nowrap rounded-lg border border-[#E2E4E0] bg-white px-3.5 py-2 text-sm font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+              >
+                Sign Out
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              onClick={() => onNavigate('/')}
+              onClick={onSignIn}
               className="whitespace-nowrap rounded-lg border border-[#E2E4E0] bg-white px-3.5 py-2 text-sm font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
             >
-              Overview
+              Sign In
             </button>
-          ) : null}
+          )}
+
           <button
             type="button"
             onClick={() => onNavigate('/demo')}
