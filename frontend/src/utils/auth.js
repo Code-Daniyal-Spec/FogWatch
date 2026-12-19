@@ -190,7 +190,7 @@ export async function handleAuthCallback() {
 
     const session = {
       email: payload.email || '',
-      name: payload.name || payload.given_name || payload['cognito:username'] || payload.email || 'Signed-in User',
+      name: payload.name || '',
       sub: payload.sub || '',
       exp: payload.exp || null,
       id_token: tokens.id_token || '',

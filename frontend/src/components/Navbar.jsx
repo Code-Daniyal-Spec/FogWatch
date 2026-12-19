@@ -18,7 +18,9 @@ export default function Navbar({
       ? 'whitespace-nowrap rounded-md bg-[#E9EBE6] px-3 py-1.5 text-base lg:text-[17px] font-semibold text-[#141E22] transition'
       : 'whitespace-nowrap rounded-md px-3 py-1.5 text-base lg:text-[17px] font-medium text-[#526066] transition hover:text-[#141E22]';
 
-  const userLabel = user ? user.email || user.name : '';
+  const displayName = user
+    ? user.name || (user.email ? user.email.split('@')[0] : 'Account')
+    : '';
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E4E0] bg-[#F7F7F4]/95 backdrop-blur">
@@ -99,17 +101,18 @@ export default function Navbar({
           {user ? (
             <>
               <span
-                className="hidden max-w-[180px] truncate rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-emerald-900 sm:inline-block"
-                title={userLabel}
+                className="hidden max-w-[160px] truncate rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-emerald-900 sm:inline-block"
+                title={user.email || displayName}
               >
-                {userLabel}
+                {displayName}
               </span>
               <button
                 type="button"
                 onClick={onSignOut}
-                className="whitespace-nowrap rounded-lg border border-[#E2E4E0] bg-white px-3.5 py-2 text-sm font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+                title={`Sign Out (${displayName})`}
+                className="max-w-[200px] truncate whitespace-nowrap rounded-lg border border-[#E2E4E0] bg-white px-3.5 py-2 text-sm font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
               >
-                Sign Out
+                Sign Out ({displayName})
               </button>
             </>
           ) : (

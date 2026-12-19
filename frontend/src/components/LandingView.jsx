@@ -101,6 +101,10 @@ const HONESTY_ITEMS = [
 ];
 
 export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
+  const displayName = user
+    ? user.name || (user.email ? user.email.split('@')[0] : 'Account')
+    : '';
+
   return (
     <div>
       {/* Band 1 — Hero (#F7F7F4) */}
@@ -128,9 +132,10 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-3.5 text-base font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                  title={`Sign Out (${displayName})`}
+                  className="max-w-[260px] truncate whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-3.5 text-base font-semibold text-emerald-900 transition hover:bg-emerald-100"
                 >
-                  Sign Out ({user.name || user.email})
+                  Sign Out ({displayName})
                 </button>
               ) : (
                 <button
