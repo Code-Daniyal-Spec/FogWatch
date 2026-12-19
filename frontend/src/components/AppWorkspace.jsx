@@ -105,6 +105,9 @@ function timeStrToMinutes(hhmm) {
   return h * 60 + m;
 }
 
+const FETCH_COOLDOWN_MS = 15000;
+const POLL_INTERVAL_MS = 60000;
+
 export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   const [mode, setMode] = useState('boarding');
 
@@ -119,11 +122,14 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   const [boardingBufferMin, setBoardingBufferMin] = useState(15);
   const [loopingBoardingVoice, setLoopingBoardingVoice] = useState(true);
 
-  // Lookup state
+  // Lookup state & fetch guards (prevents rapid double-clicks / quota drain)
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupResult, setLookupResult] = useState(null);
   const [lookupNote, setLookupNote] = useState('');
-  const lastAutoLookupRef = useRef('');
+  const isFetchingRef = useRef(false);
+  const isStartingRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+  const latestPollRef = useRef(null);
 
   // Location / Live Traffic state
   const [isLocating, setIsLocating] = useState(false);
@@ -160,17 +166,17 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   const alarmDismissedRef = useRef(false);
 
   const wakeLockRef = useRef(null);
-  const pollIntervalRef = useRef(null);
 
+  // Effect 1: Wake Lock setup & unmount cleanup (no API calls)
   useEffect(() => {
     wakeLockRef.current = createWakeLockController((locked) => setWakeLockActive(locked));
     return () => {
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       stopAlarm();
       wakeLockRef.current?.stop();
     };
   }, []);
 
+  // Effect 2: Load signed-in user's saved trips from localStorage (no API calls)
   useEffect(() => {
     if (user) {
       setSavedTrips(loadSavedTrips(user));
@@ -179,6 +185,15 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     }
   }, [user]);
 
+  // Effect 3: 60-second polling interval ONLY while isWatching === true, with guaranteed cleanup
+  useEffect(() => {
+    if (!isWatching) return undefined;
+    const intervalId = setInterval(() => {
+      latestPollRef.current?.();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(intervalId);
+  }, [isWatching]);
+
   const matchedCorridor = useMemo(() => matchCorridor(boardingTrainInput), [boardingTrainInput]);
   const boardingRouteSuggestions = useMemo(() => {
     if (matchedCorridor?.stops?.length) return matchedCorridor.stops;
@@ -186,13 +201,33 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     return ALL_STATIONS;
   }, [matchedCorridor, lookupResult]);
 
+  const getCooldownRemainingSec = () => {
+    const elapsed = Date.now() - lastFetchAtRef.current;
+    if (elapsed >= FETCH_COOLDOWN_MS) return 0;
+    return Math.ceil((FETCH_COOLDOWN_MS - elapsed) / 1000);
+  };
+
   const handleLookupTrain = async (rawInput, targetMode = mode) => {
     const trainNo = extractFiveDigitTrainNo(rawInput);
     if (!trainNo) {
-      setLookupNote('Enter a 5-digit Indian Railways train number (e.g., 12860 or 12130) to look up live status.');
+      setLookupNote(
+        'Enter a 5-digit Indian Railways train number (e.g., 12860 or 12130) and click Lookup.'
+      );
       return null;
     }
 
+    if (isFetchingRef.current) {
+      return null;
+    }
+
+    const remainingSec = getCooldownRemainingSec();
+    if (remainingSec > 0) {
+      setLookupNote(`Cooldown active — wait ${remainingSec}s before fetching again.`);
+      return null;
+    }
+
+    isFetchingRef.current = true;
+    lastFetchAtRef.current = Date.now();
     setIsLookingUp(true);
     setLookupNote('');
     try {
@@ -224,29 +259,10 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
       setLookupNote(err?.message || 'Unable to look up train status right now.');
       return null;
     } finally {
+      isFetchingRef.current = false;
       setIsLookingUp(false);
     }
   };
-
-  // Auto-fetch live train status when a 5-digit train number is entered
-  useEffect(() => {
-    const activeInput = mode === 'boarding' ? boardingTrainInput : connTrain1;
-    const trainNo = extractFiveDigitTrainNo(activeInput);
-    if (!trainNo) {
-      lastAutoLookupRef.current = '';
-      return undefined;
-    }
-    const lookupKey = `${mode}:${trainNo}`;
-    if (lastAutoLookupRef.current === lookupKey) return undefined;
-
-    const timer = setTimeout(() => {
-      lastAutoLookupRef.current = lookupKey;
-      handleLookupTrain(activeInput, mode);
-    }, 450);
-
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardingTrainInput, connTrain1, mode]);
 
   const hasBoardingReady =
     Boolean(boardingTrainInput.trim()) && Boolean(boardingStationInput.trim());
@@ -359,10 +375,6 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   ]);
 
   const stopWatchingSession = async () => {
-    if (pollIntervalRef.current) {
-      clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = null;
-    }
     setIsWatching(false);
     stopAlarm();
     setAlarmBanner(null);
@@ -373,10 +385,6 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     alarmDismissedRef.current = true;
     stopAlarm();
     setAlarmBanner(null);
-    if (pollIntervalRef.current) {
-      clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = null;
-    }
     setIsWatching(false);
     await wakeLockRef.current?.stop();
   };
@@ -414,7 +422,19 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     }
   };
 
-  const executeLivePoll = async (tripIdForSession, currentMode) => {
+  const executeLivePoll = async (tripIdForSession, currentMode, { enforceCooldown = true } = {}) => {
+    if (isFetchingRef.current) return;
+
+    if (enforceCooldown) {
+      const remainingSec = getCooldownRemainingSec();
+      if (remainingSec > 0) {
+        setWatchError(`Recently checked — wait ${remainingSec}s before polling again.`);
+        return;
+      }
+    }
+
+    isFetchingRef.current = true;
+    lastFetchAtRef.current = Date.now();
     setIsPollingNow(true);
     setWatchError('');
     try {
@@ -490,11 +510,18 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     } catch (err) {
       setWatchError(err?.message || 'Live status check encountered an error; retrying in 60s.');
     } finally {
+      isFetchingRef.current = false;
       setIsPollingNow(false);
     }
   };
 
+  latestPollRef.current = () => {
+    executeLivePoll(activeTripId, mode, { enforceCooldown: true });
+  };
+
   const handleStartWatching = async () => {
+    if (isStartingRef.current || isFetchingRef.current || isWatching) return;
+
     if (mode === 'boarding' && !hasBoardingReady) {
       setWatchError('Please enter both a train number/name and your boarding station first.');
       return;
@@ -506,59 +533,67 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
       return;
     }
 
-    unlockAudioAndSpeech();
-    alarmDismissedRef.current = false;
-    setAlarmBanner(null);
-    setWatchError('');
-
-    await wakeLockRef.current?.start();
-    setIsWatching(true);
-
-    let createdTripId = null;
+    isStartingRef.current = true;
     try {
-      if (
-        mode === 'boarding' &&
-        matchedCorridor &&
-        boardingStopObj &&
-        matchedCorridor.stops.some((s) => s.code === boardingStopObj.code)
-      ) {
-        const startStop = matchedCorridor.stops.some((s) => s.code === liveStopCode)
-          ? liveStopCode
-          : matchedCorridor.stops[0].code;
-        const created = await createTrip({
-          mode: 'boarding',
-          corridor_id: matchedCorridor.id,
-          boarding_code: boardingStopObj.code,
-          road_travel_min: roadTravelMin,
-          station_buffer_min: boardingBufferMin,
-          current_stop_code: startStop,
-          delay_min: liveDelayMin,
-          last_update_age_min: liveAgeMin,
-        });
-        createdTripId = created.trip?.tripId || null;
-      } else if (mode === 'connection') {
-        const created = await createTrip({
-          mode: 'connection',
-          leg1_train_number: extractFiveDigitTrainNo(connTrain1) || '18478',
-          leg1_arr_min: parsedConnLeg1Arr,
-          leg2_dep_min: effectiveConnLeg2Dep,
-          transfer_min: connBufferMin,
-          delay_min: liveDelayMin,
-          last_update_age_min: liveAgeMin,
-        });
-        createdTripId = created.trip?.tripId || null;
+      unlockAudioAndSpeech();
+      alarmDismissedRef.current = false;
+      setAlarmBanner(null);
+      setWatchError('');
+
+      await wakeLockRef.current?.start();
+      setIsWatching(true);
+
+      let createdTripId = null;
+      try {
+        if (
+          mode === 'boarding' &&
+          matchedCorridor &&
+          boardingStopObj &&
+          matchedCorridor.stops.some((s) => s.code === boardingStopObj.code)
+        ) {
+          const startStop = matchedCorridor.stops.some((s) => s.code === liveStopCode)
+            ? liveStopCode
+            : matchedCorridor.stops[0].code;
+          const created = await createTrip({
+            mode: 'boarding',
+            corridor_id: matchedCorridor.id,
+            boarding_code: boardingStopObj.code,
+            road_travel_min: roadTravelMin,
+            station_buffer_min: boardingBufferMin,
+            current_stop_code: startStop,
+            delay_min: liveDelayMin,
+            last_update_age_min: liveAgeMin,
+          });
+          createdTripId = created.trip?.tripId || null;
+        } else if (mode === 'connection') {
+          const created = await createTrip({
+            mode: 'connection',
+            leg1_train_number: extractFiveDigitTrainNo(connTrain1) || '18478',
+            leg1_arr_min: parsedConnLeg1Arr,
+            leg2_dep_min: effectiveConnLeg2Dep,
+            transfer_min: connBufferMin,
+            delay_min: liveDelayMin,
+            last_update_age_min: liveAgeMin,
+          });
+          createdTripId = created.trip?.tripId || null;
+        }
+      } catch {
+        createdTripId = null;
       }
-    } catch {
-      createdTripId = null;
+
+      setActiveTripId(createdTripId);
+
+      // Only fire an immediate live fetch if not within the 15s cooldown (e.g. just clicked Lookup)
+      if (getCooldownRemainingSec() === 0) {
+        await executeLivePoll(createdTripId, mode, { enforceCooldown: false });
+      } else if (mode === 'boarding' && boardingEvaluation) {
+        maybeTriggerAlarm('boarding', boardingEvaluation, connectionEvaluation);
+      } else if (mode === 'connection' && connectionEvaluation) {
+        maybeTriggerAlarm('connection', boardingEvaluation, connectionEvaluation);
+      }
+    } finally {
+      isStartingRef.current = false;
     }
-
-    setActiveTripId(createdTripId);
-    await executeLivePoll(createdTripId, mode);
-
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    pollIntervalRef.current = setInterval(() => {
-      executeLivePoll(createdTripId, mode);
-    }, 60000);
   };
 
   const handleAllowLocation = () => {
