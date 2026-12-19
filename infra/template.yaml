@@ -140,7 +140,7 @@ Resources:
             Name: fogwatch-periodic-check
             Description: Periodic EventBridge sweep to re-evaluate active watches.
             Schedule: rate(5 minutes)
-            Enabled: true
+            Enabled: false
             Input: '{"source": "aws.events", "detail-type": "Scheduled Event"}'
 
 Outputs:
