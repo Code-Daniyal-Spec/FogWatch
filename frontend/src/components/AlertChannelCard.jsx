@@ -1,4 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  startLoopingAlarm,
+  stopLoopingAlarm,
+  unlockAudioAndSpeech,
+} from '../utils/alarm';
 import { speakAlertText } from '../utils/speech';
 
 export { speakAlertText };
@@ -7,19 +12,45 @@ export default function AlertChannelCard({
   voiceEnabled,
   onToggleVoice,
   onTestVoice,
+  getLoopAlarmMessage,
   alertSent,
   isRemoteApi,
 }) {
   const [voiceFeedback, setVoiceFeedback] = useState('');
+  const [isLoopingTest, setIsLoopingTest] = useState(false);
   const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  useEffect(() => {
+    return () => {
+      stopLoopingAlarm();
+    };
+  }, []);
 
   const handleTest = () => {
     const ok = onTestVoice();
     setVoiceFeedback(
       ok
-        ? 'Speaking test alert via browser speechSynthesis.'
+        ? 'Speaking single test alert via browser speechSynthesis.'
         : 'Speech synthesis is not supported in this browser.'
     );
+  };
+
+  const handleStartLoopTest = () => {
+    unlockAudioAndSpeech();
+    setIsLoopingTest(true);
+    setVoiceFeedback('Looping voice alarm active (pauses 2.5s after each announcement until dismissed).');
+    startLoopingAlarm(() => {
+      if (typeof getLoopAlarmMessage === 'function') {
+        return getLoopAlarmMessage();
+      }
+      return 'FogWatch wake up alarm. Your train has crossed the physical trigger checkpoint. Leave now for the station.';
+    });
+  };
+
+  const handleDismissLoopTest = () => {
+    stopLoopingAlarm();
+    setIsLoopingTest(false);
+    setVoiceFeedback('Alarm dismissed.');
   };
 
   return (
@@ -38,6 +69,28 @@ export default function AlertChannelCard({
           </span>
         )}
       </div>
+
+      {isLoopingTest && (
+        <div
+          role="alertdialog"
+          aria-label="Looping Voice Alarm Active"
+          className="mt-3 rounded-xl border-2 border-rose-500 bg-rose-50 p-3.5"
+        >
+          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-rose-800">
+            Looping Alarm Active
+          </div>
+          <p className="mt-1 text-sm text-rose-950">
+            Chime + full voice announcement repeats cleanly until dismissed.
+          </p>
+          <button
+            type="button"
+            onClick={handleDismissLoopTest}
+            className="mt-2.5 w-full rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-rose-800"
+          >
+            I&apos;m Awake — Dismiss Alarm
+          </button>
+        </div>
+      )}
 
       <div className="mt-3 rounded-xl border border-[#E2E4E0] bg-[#F7F7F4] p-3">
         <div className="flex items-center justify-between gap-2">
@@ -70,13 +123,24 @@ export default function AlertChannelCard({
           />
         </label>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={isLoopingTest ? handleDismissLoopTest : handleStartLoopTest}
+            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              isLoopingTest
+                ? 'bg-rose-700 text-white hover:bg-rose-800'
+                : 'bg-[#141E22] text-white hover:bg-[#233137]'
+            }`}
+          >
+            {isLoopingTest ? 'Dismiss Looping Alarm' : 'Test Looping Voice Alarm'}
+          </button>
           <button
             type="button"
             onClick={handleTest}
             className="whitespace-nowrap rounded-lg border border-[#E2E4E0] bg-white px-3 py-1.5 text-xs font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
           >
-            Test Voice Alert
+            Single Voice Test
           </button>
           {!speechSupported && (
             <span className="font-mono text-[11px] text-amber-700">Voice API unavailable</span>

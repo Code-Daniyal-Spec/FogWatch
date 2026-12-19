@@ -51,6 +51,10 @@ const STATION_COORDINATES = {
   CNB: { lat: 26.4545, lon: 80.3508, label: 'Kanpur' },
   SNP: { lat: 28.9931, lon: 77.0151, label: 'Sonipat' },
   PNP: { lat: 29.3909, lon: 76.9635, label: 'Panipat' },
+  KUN: { lat: 29.6857, lon: 76.9905, label: 'Karnal' },
+  ANDI: { lat: 28.7166, lon: 77.1704, label: 'Adarsh Nagar Delhi' },
+  KGA: { lat: 25.7746, lon: 81.1165, label: 'Khaga' },
+  FTP: { lat: 25.9288, lon: 80.8127, label: 'Fatehpur' },
   UMB: { lat: 30.3372, lon: 76.8378, label: 'Ambala Cantt' },
 };
 

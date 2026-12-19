@@ -305,3 +305,28 @@ export async function estimateCommute(originLat, originLon, stationCode) {
     traffic_aware: false,
   };
 }
+
+export async function fetchTrainStatus(trainNumber) {
+  const cleaned = String(trainNumber || '').replace(/\D/g, '').slice(0, 5);
+  if (API_BASE_URL && cleaned.length === 5) {
+    try {
+      return await requestJson(`${API_BASE_URL}/trains/${encodeURIComponent(cleaned)}/status`);
+    } catch {
+      // Fall back below if /trains/{trainNumber}/status is not yet deployed on stack
+    }
+  }
+
+  const corridor = corridorsData.corridors.find(
+    (c) => c.train_number === cleaned || c.id === cleaned
+  );
+  const sampleStop = corridor?.stops?.[Math.min(2, corridor.stops.length - 1)];
+  return {
+    train_number: cleaned || '00000',
+    current_station_code: sampleStop?.code || 'SRC',
+    delay_minutes: 20,
+    last_updated_iso: new Date().toISOString(),
+    source: 'SIMULATED',
+    data_source: 'SIMULATED',
+    provider: 'simulator',
+  };
+}

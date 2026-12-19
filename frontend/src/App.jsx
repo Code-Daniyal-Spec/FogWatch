@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import AppWorkspace from './components/AppWorkspace';
 import DemoView from './components/DemoView';
 import HowToUseView from './components/HowToUseView';
 import LandingView from './components/LandingView';
 import Navbar from './components/Navbar';
+import { stopLoopingAlarm } from './utils/alarm';
 import {
   getSession,
   handleAuthCallback,
@@ -12,6 +14,7 @@ import {
 } from './utils/auth';
 
 function normalizePathname(pathname) {
+  if (pathname === '/app') return '/app';
   if (pathname === '/demo') return '/demo';
   if (pathname === '/how-to-use') return '/how-to-use';
   return '/';
@@ -34,6 +37,11 @@ export default function App() {
       if (result.user) {
         setUser(result.user);
       }
+      if (result.handled && result.user && !result.error) {
+        window.history.replaceState({}, document.title, '/app');
+        setRoute('/app');
+        setActiveSection('app');
+      }
       if (result.error) {
         setAuthNotice(result.error);
       }
@@ -48,6 +56,7 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      stopLoopingAlarm();
       setRoute(normalizePathname(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
@@ -55,6 +64,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (route === '/app') {
+      setActiveSection('app');
+      return undefined;
+    }
     if (route === '/demo') {
       setActiveSection('demo');
       return undefined;
@@ -100,11 +113,13 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    stopLoopingAlarm();
     setUser(null);
     signOut();
   };
 
   const handleNavigate = (targetPath, sectionId = null) => {
+    stopLoopingAlarm();
     const normalized = normalizePathname(targetPath);
     if (window.location.pathname !== normalized) {
       window.history.pushState({}, '', normalized);
@@ -121,11 +136,13 @@ export default function App() {
       });
     } else {
       const fallbackSection =
-        normalized === '/demo'
-          ? 'demo'
-          : normalized === '/how-to-use'
-            ? 'how-to-use'
-            : 'overview';
+        normalized === '/app'
+          ? 'app'
+          : normalized === '/demo'
+            ? 'demo'
+            : normalized === '/how-to-use'
+              ? 'how-to-use'
+              : 'overview';
       setActiveSection(fallbackSection);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -162,8 +179,10 @@ export default function App() {
       )}
 
       <main>
-        {route === '/demo' ? (
-          <DemoView />
+        {route === '/app' ? (
+          <AppWorkspace user={user} onSignIn={handleSignIn} onNavigate={handleNavigate} />
+        ) : route === '/demo' ? (
+          <DemoView onNavigate={handleNavigate} />
         ) : route === '/how-to-use' ? (
           <HowToUseView onNavigate={handleNavigate} />
         ) : (
@@ -179,8 +198,8 @@ export default function App() {
       <footer className="border-t border-[#E2E4E0] bg-[#F7F7F4]">
         <div className="w-full max-w-none mx-auto px-6 sm:px-10 lg:px-16 xl:px-24 flex flex-wrap items-center justify-between gap-3 py-6 text-sm text-[#526066]">
           <span>
-            FogWatch (Winter Hacks · AWS ap-southeast-2) — Train positions &amp; delays are
-            SIMULATED; station weather is LIVE via Open-Meteo.
+            FogWatch (Winter Hacks · AWS ap-southeast-2) — Live API fallback chain + Open-Meteo
+            station weather.
           </span>
           <span className="font-mono text-xs">
             DynamoDB + deterministic Python engine

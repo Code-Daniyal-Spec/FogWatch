@@ -3,14 +3,22 @@ export function formatForSpeech(text) {
   return String(text)
     .replace(/\bFogWatch\b/gi, 'Fog Watch')
     .replace(/\bJn\.?\b/g, 'Junction')
-    .replace(/\bSched\b/g, 'Scheduled')
+    .replace(/\bSched\.?\b/g, 'Scheduled')
     .replace(/\s*\([A-Z0-9]{2,6}\)/g, '')
+    .replace(/\s*(?:→|->)\s*/g, ' to ')
+    .replace(/\bdelayed\s+\+?(\d+)\s*(?:mins?|m)\b/gi, (_, num) =>
+      `delayed by ${num} ${num === '1' ? 'minute' : 'minutes'}`
+    )
+    .replace(/\+?(\d+)\s*(?:mins?|m)\b/gi, (_, num) =>
+      `${num} ${num === '1' ? 'minute' : 'minutes'}`
+    )
+    .replace(/\+(\d+)/g, '$1')
     .replace(/\b(\d)(\d)(\d)(\d)(\d)\b/g, '$1 $2 $3 $4 $5')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
-function selectBestEnglishVoice(voices) {
+export function selectBestEnglishVoice(voices) {
   if (!Array.isArray(voices) || voices.length === 0) return null;
   const preferredLangs = ['en-IN', 'en-GB', 'en-US'];
 
@@ -29,26 +37,34 @@ function selectBestEnglishVoice(voices) {
   return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en')) || null;
 }
 
+export function createSpeechUtterance(text) {
+  const formatted = formatForSpeech(text);
+  if (!formatted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return null;
+  }
+
+  const utterance = new SpeechSynthesisUtterance(formatted);
+  const voices = window.speechSynthesis.getVoices();
+  const chosenVoice = selectBestEnglishVoice(voices);
+  if (chosenVoice) {
+    utterance.voice = chosenVoice;
+    utterance.lang = chosenVoice.lang;
+  } else {
+    utterance.lang = 'en-IN';
+  }
+  utterance.rate = 0.95;
+  utterance.pitch = 1.0;
+  return utterance;
+}
+
 export function speakAlertText(text) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
   }
   try {
-    const formatted = formatForSpeech(text);
-    if (!formatted) return false;
-
+    const utterance = createSpeechUtterance(text);
+    if (!utterance) return false;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(formatted);
-    const voices = window.speechSynthesis.getVoices();
-    const chosenVoice = selectBestEnglishVoice(voices);
-    if (chosenVoice) {
-      utterance.voice = chosenVoice;
-      utterance.lang = chosenVoice.lang;
-    } else {
-      utterance.lang = 'en-IN';
-    }
-    utterance.rate = 0.95;
-    utterance.pitch = 1.0;
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {

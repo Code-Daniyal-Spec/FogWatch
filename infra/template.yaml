@@ -116,6 +116,18 @@ Resources:
             ApiId: !Ref FogWatchHttpApi
             Path: /trips/{tripId}/tick
             Method: POST
+        RefreshTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /trips/{tripId}/refresh
+            Method: POST
+        TrainLiveStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogWatchHttpApi
+            Path: /trains/{trainNumber}/status
+            Method: GET
         EstimateCommute:
           Type: HttpApi
           Properties:

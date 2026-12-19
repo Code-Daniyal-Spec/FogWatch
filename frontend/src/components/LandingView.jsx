@@ -120,42 +120,62 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
               checkpoints, dynamic road lead times, and honest staleness checks—built on AWS.
             </p>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1">
-              <button
-                type="button"
-                onClick={() => onNavigate('/demo')}
-                className="whitespace-nowrap rounded-xl bg-[#141E22] px-7 py-3.5 text-base font-semibold text-white shadow-sm transition hover:bg-[#233137]"
-              >
-                See the live demo
-              </button>
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
               {user ? (
                 <button
                   type="button"
-                  onClick={onSignOut}
-                  title={`Sign Out (${displayName})`}
-                  className="max-w-[260px] truncate whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-3.5 text-base font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                  onClick={() => onNavigate('/app')}
+                  className="whitespace-nowrap rounded-xl bg-[#141E22] px-6 py-3.5 text-base font-semibold text-white shadow-sm transition hover:bg-[#233137]"
                 >
-                  Sign Out ({displayName})
+                  Open Travel App →
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={onSignIn}
-                  className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-6 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+                  className="whitespace-nowrap rounded-xl bg-[#141E22] px-6 py-3.5 text-base font-semibold text-white shadow-sm transition hover:bg-[#233137]"
                 >
-                  Sign In
+                  Sign In / Sign Up
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => onNavigate('/app')}
+                className="whitespace-nowrap rounded-xl border border-[#141E22] bg-white px-6 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+              >
+                {user ? `Signed in as ${displayName}` : 'Continue as Guest'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('/demo')}
+                className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-6 py-3.5 text-base font-semibold text-[#526066] transition hover:bg-[#ECEEE9] hover:text-[#141E22]"
+              >
+                Live Demo (Judges)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-sm text-[#526066]">
               <a
                 href="#how-it-works"
                 onClick={(e) => {
                   e.preventDefault();
                   onNavigate('/', 'how-it-works');
                 }}
-                className="whitespace-nowrap rounded-xl border border-[#E2E4E0] bg-white px-6 py-3.5 text-base font-semibold text-[#141E22] transition hover:bg-[#ECEEE9]"
+                className="font-medium text-[#526066] underline underline-offset-4 hover:text-[#141E22]"
               >
-                How it works
+                See how checkpoint logic works ↓
               </a>
+              {user && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="max-w-[240px] truncate font-medium text-emerald-900 underline underline-offset-4 hover:text-[#141E22]"
+                >
+                  Sign Out ({displayName})
+                </button>
+              )}
             </div>
           </div>
 
@@ -163,7 +183,7 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
           <div className="lg:col-span-5">
             <div className="rounded-2xl border border-[#E2E4E0] bg-white p-7 lg:p-8 shadow-sm">
               <div className="mb-6 flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[#526066]">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
                   Physical Checkpoint Model
                 </span>
                 <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
@@ -250,35 +270,35 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
       {/* Band 2 — The Winter Fog Reality (#101E28) */}
       <section className="bg-[#101E28] py-16 text-[#F4F6F8] lg:py-20">
         <div className="w-full max-w-none mx-auto px-6 sm:px-10 lg:px-16 xl:px-24">
-          <div className="mb-10 max-w-3xl">
-            <div className="font-mono text-xs font-semibold uppercase tracking-widest text-slate-400">
-              The Winter Fog Reality
-            </div>
-            <h2 className="mt-2 text-3xl lg:text-[2.5rem] font-bold tracking-tight text-[#F4F6F8]">
-              Why railway ETAs fail on winter nights
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {FOG_STATS.map((item) => (
-              <div
-                key={item.stat}
-                className="flex h-full flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.04] p-6"
-              >
-                <div>
-                  <div className="font-mono text-2xl lg:text-3xl font-bold tracking-tight text-white tabular-nums">
-                    {item.stat}
-                  </div>
-                  <p className="mt-3 text-base leading-relaxed text-slate-300">
-                    {item.description}
-                  </p>
-                </div>
-                <div className="mt-5 border-t border-white/10 pt-3 font-mono text-xs text-slate-400">
-                  {item.source}
-                </div>
+            <div className="mb-10 max-w-3xl">
+              <div className="text-xs font-semibold uppercase tracking-widest text-slate-300">
+                The Winter Fog Reality
               </div>
-            ))}
-          </div>
+              <h2 className="mt-2 text-3xl lg:text-[2.5rem] font-bold tracking-tight text-[#F4F6F8]">
+                Why railway ETAs fail on winter nights
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {FOG_STATS.map((item) => (
+                <div
+                  key={item.stat}
+                  className="flex h-full flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.04] p-6"
+                >
+                  <div>
+                    <div className="font-mono text-2xl lg:text-3xl font-bold tracking-tight text-white tabular-nums">
+                      {item.stat}
+                    </div>
+                    <p className="mt-3 text-base leading-relaxed text-slate-200">
+                      {item.description}
+                    </p>
+                  </div>
+                  <div className="mt-5 border-t border-white/10 pt-3 text-sm text-slate-300">
+                    {item.source}
+                  </div>
+                </div>
+              ))}
+            </div>
         </div>
       </section>
 
@@ -286,7 +306,7 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
       <section id="how-it-works" className="scroll-mt-20 bg-white py-16 lg:py-20">
         <div className="w-full max-w-none mx-auto px-6 sm:px-10 lg:px-16 xl:px-24">
           <div className="mb-10 max-w-3xl">
-            <div className="font-mono text-xs font-semibold uppercase tracking-widest text-[#526066]">
+            <div className="text-xs font-semibold uppercase tracking-widest text-slate-600">
               Core Capabilities
             </div>
             <h2 className="mt-2 text-3xl lg:text-[2.5rem] font-bold tracking-tight text-[#141E22]">
@@ -336,7 +356,7 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
         <div className="w-full max-w-none mx-auto px-6 sm:px-10 lg:px-16 xl:px-24">
           <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="font-mono text-xs font-semibold uppercase tracking-widest text-[#526066]">
+              <div className="text-xs font-semibold uppercase tracking-widest text-slate-600">
                 Serverless Infrastructure
               </div>
               <h2 className="mt-2 text-3xl lg:text-[2.5rem] font-bold tracking-tight text-[#141E22]">
@@ -371,7 +391,7 @@ export default function LandingView({ onNavigate, user, onSignIn, onSignOut }) {
       <section className="bg-[#F7F7F4] py-16 lg:py-20">
         <div className="w-full max-w-none mx-auto px-6 sm:px-10 lg:px-16 xl:px-24">
           <div className="mb-10 max-w-3xl">
-            <div className="font-mono text-xs font-semibold uppercase tracking-widest text-[#526066]">
+            <div className="text-xs font-semibold uppercase tracking-widest text-slate-600">
               Honesty &amp; Boundaries
             </div>
             <h2 className="mt-2 text-3xl lg:text-[2.5rem] font-bold tracking-tight text-[#141E22]">

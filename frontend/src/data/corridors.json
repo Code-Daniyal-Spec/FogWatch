@@ -45,7 +45,7 @@
     {
       "id": "18478",
       "train_number": "18478",
-      "train_name": "Kalinga Utkal Express (HIJ → BSP)",
+      "train_name": "Kalinga Utkal Express · Arriving at Bilaspur (BSP)",
       "region_label": "Eastern / Central Transfer Belt",
       "feed_status": "SIMULATED",
       "default_boarding_code": "ROU",
@@ -84,18 +84,19 @@
       "train_name": "Dibrugarh Rajdhani Express (NDLS → DBRG)",
       "region_label": "North to Northeast Fog Corridor",
       "feed_status": "SIMULATED",
-      "default_boarding_code": "PRYJ",
+      "default_boarding_code": "NDLS",
       "stops": [
-        { "code": "NDLS", "name": "New Delhi", "offset_min": 0, "scheduled_time": "16:20" },
-        { "code": "CNB", "name": "Kanpur Central", "offset_min": 290, "scheduled_time": "21:10" },
-        { "code": "PRYJ", "name": "Prayagraj Jn", "offset_min": 410, "scheduled_time": "23:10" },
-        { "code": "DDU", "name": "Pt DD Upadhyaya Jn", "offset_min": 525, "scheduled_time": "01:05" },
-        { "code": "PPTA", "name": "Patliputra", "offset_min": 680, "scheduled_time": "03:40" },
-        { "code": "BJU", "name": "Barauni Jn", "offset_min": 805, "scheduled_time": "05:45" },
-        { "code": "KIR", "name": "Katihar Jn", "offset_min": 965, "scheduled_time": "08:25" },
-        { "code": "NJP", "name": "New Jalpaiguri", "offset_min": 1150, "scheduled_time": "11:30" },
-        { "code": "GHY", "name": "Guwahati", "offset_min": 1525, "scheduled_time": "17:45" },
-        { "code": "DBRG", "name": "Dibrugarh", "offset_min": 2030, "scheduled_time": "02:10" }
+        { "code": "UMB", "name": "Ambala Cantt", "offset_min": 0, "scheduled_time": "12:40" },
+        { "code": "KUN", "name": "Karnal", "offset_min": 65, "scheduled_time": "13:45" },
+        { "code": "PNP", "name": "Panipat Jn", "offset_min": 105, "scheduled_time": "14:25" },
+        { "code": "SNP", "name": "Sonipat", "offset_min": 135, "scheduled_time": "14:55" },
+        { "code": "ANDI", "name": "Adarsh Nagar Delhi", "offset_min": 170, "scheduled_time": "15:30" },
+        { "code": "NDLS", "name": "New Delhi", "offset_min": 220, "scheduled_time": "16:20" },
+        { "code": "CNB", "name": "Kanpur Central", "offset_min": 510, "scheduled_time": "21:10" },
+        { "code": "PRYJ", "name": "Prayagraj Jn", "offset_min": 630, "scheduled_time": "23:10" },
+        { "code": "DDU", "name": "Pt DD Upadhyaya Jn", "offset_min": 745, "scheduled_time": "01:05" },
+        { "code": "GHY", "name": "Guwahati", "offset_min": 1745, "scheduled_time": "17:45" },
+        { "code": "DBRG", "name": "Dibrugarh", "offset_min": 2250, "scheduled_time": "02:10" }
       ]
     },
     {
@@ -104,15 +105,15 @@
       "train_name": "North East Express (KYQ → ANVT)",
       "region_label": "Northeast to North Fog Corridor",
       "feed_status": "SIMULATED",
-      "default_boarding_code": "ANVT",
+      "default_boarding_code": "CNB",
       "stops": [
         { "code": "KYQ", "name": "Kamakhya", "offset_min": 0, "scheduled_time": "12:40" },
-        { "code": "NBQ", "name": "New Bongaigaon", "offset_min": 175, "scheduled_time": "15:35" },
         { "code": "NJP", "name": "New Jalpaiguri", "offset_min": 430, "scheduled_time": "19:50" },
-        { "code": "KIR", "name": "Katihar Jn", "offset_min": 620, "scheduled_time": "23:00" },
         { "code": "PPTA", "name": "Patliputra", "offset_min": 890, "scheduled_time": "03:30" },
         { "code": "DDU", "name": "Pt DD Upadhyaya Jn", "offset_min": 1075, "scheduled_time": "06:35" },
         { "code": "PRYJ", "name": "Prayagraj Jn", "offset_min": 1205, "scheduled_time": "08:45" },
+        { "code": "KGA", "name": "Khaga", "offset_min": 1260, "scheduled_time": "09:40" },
+        { "code": "FTP", "name": "Fatehpur", "offset_min": 1295, "scheduled_time": "10:15" },
         { "code": "CNB", "name": "Kanpur Central", "offset_min": 1350, "scheduled_time": "11:10" },
         { "code": "TDL", "name": "Tundla Jn", "offset_min": 1505, "scheduled_time": "13:45" },
         { "code": "GZB", "name": "Ghaziabad", "offset_min": 1615, "scheduled_time": "15:35" },
@@ -120,71 +121,39 @@
       ]
     }
   ],
-  "demo_train_presets": [
+  "demo_boarding_presets": [
     {
       "id": "12860",
       "train_number": "12860",
       "name": "Gitanjali Express",
-      "route": "HWH → CSMT",
-      "subtitle": "Howrah - Kharagpur - Hijli",
+      "boarding_label": "Kharagpur / Hijli",
+      "pinned_origin": "IIT Kharagpur Campus",
       "corridor_id": "12860",
       "boarding_code": "HIJ",
-      "current_stop_code": "ULB",
-      "road_travel_min": 35,
-      "station_buffer_min": 15,
-      "delay_min": 30
-    },
-    {
-      "id": "18478",
-      "train_number": "18478",
-      "name": "Kalinga Utkal Express",
-      "route": "HIJ → BSP",
-      "subtitle": "Hijli to Bilaspur",
-      "corridor_id": "18478",
-      "boarding_code": "ROU",
-      "current_stop_code": "GTS",
-      "road_travel_min": 40,
-      "station_buffer_min": 15,
-      "delay_min": 25
-    },
-    {
-      "id": "18239",
-      "train_number": "18239",
-      "name": "Shivnath Express",
-      "route": "BSP → NGP",
-      "subtitle": "Bilaspur to Nagpur",
-      "corridor_id": "18239",
-      "boarding_code": "R",
-      "current_stop_code": "BSP",
-      "road_travel_min": 30,
-      "station_buffer_min": 15,
-      "delay_min": 15
+      "base_road_min": 25,
+      "station_buffer_min": 15
     },
     {
       "id": "12424",
       "train_number": "12424",
-      "name": "Dibrugarh Rajdhani Express",
-      "route": "NDLS → DBRG",
-      "subtitle": "North to Northeast",
+      "name": "Dibrugarh Rajdhani",
+      "boarding_label": "New Delhi (NDLS)",
+      "pinned_origin": "Connaught Place",
       "corridor_id": "12424",
-      "boarding_code": "PRYJ",
-      "current_stop_code": "NDLS",
-      "road_travel_min": 45,
-      "station_buffer_min": 20,
-      "delay_min": 40
+      "boarding_code": "NDLS",
+      "base_road_min": 25,
+      "station_buffer_min": 15
     },
     {
       "id": "12505",
       "train_number": "12505",
       "name": "North East Express",
-      "route": "KYQ → ANVT",
-      "subtitle": "Northeast to North",
+      "boarding_label": "Kanpur Central (CNB)",
+      "pinned_origin": "IIT Kanpur / Kalyanpur",
       "corridor_id": "12505",
-      "boarding_code": "ANVT",
-      "current_stop_code": "CNB",
-      "road_travel_min": 60,
-      "station_buffer_min": 15,
-      "delay_min": 55
+      "boarding_code": "CNB",
+      "base_road_min": 25,
+      "station_buffer_min": 15
     }
   ],
   "fallback_trains": [
@@ -236,42 +205,25 @@
   ],
   "connection_presets": [
     {
-      "id": "hij-bsp-ngp",
-      "label": "Hijli (HIJ) → Bilaspur (BSP) → Nagpur (NGP)",
-      "leg1_train": "18478 Kalinga Utkal Express",
-      "boarding_station": "Hijli (HIJ)",
-      "connection_station": "Bilaspur (BSP)",
+      "id": "utkal-bsp-ngp",
+      "label": "18478 Kalinga Utkal Express → 18239 Shivnath Express at Bilaspur (BSP)",
+      "leg1_train": "18478 Kalinga Utkal Express · Arriving at Bilaspur (BSP)",
+      "leg1_short": "18478 Kalinga Utkal Express",
+      "connection_station": "Bilaspur Jn (BSP)",
       "connection_code": "BSP",
-      "final_destination": "Nagpur (NGP)",
-      "leg2_train": "18239 Shivnath Express",
-      "leg1_arr_min": 1285,
+      "final_destination": "Nagpur Jn (NGP)",
+      "leg2_train": "18239 Shivnath Express (BSP → Nagpur)",
+      "leg2_short": "18239 Shivnath Express",
+      "leg1_arr_min": 1257,
       "leg2_dep_min": 1345,
       "fallback_trains": [
         {
           "train_number": "12810",
-          "train_name": "Howrah - Mumbai CSMT Mail",
+          "train_name": "Howrah–CSMT Mail",
           "origin": "BSP",
           "destination": "NGP",
-          "dep_min": 1390,
-          "dep_time": "23:10",
-          "feed_status": "SIMULATED"
-        },
-        {
-          "train_number": "12130",
-          "train_name": "Azad Hind Express",
-          "origin": "BSP",
-          "destination": "NGP",
-          "dep_min": 1425,
-          "dep_time": "23:45",
-          "feed_status": "SIMULATED"
-        },
-        {
-          "train_number": "12834",
-          "train_name": "Howrah - Ahmedabad SF Express",
-          "origin": "BSP",
-          "destination": "NGP",
-          "dep_min": 1475,
-          "dep_time": "00:35",
+          "dep_min": 1405,
+          "dep_time": "23:25",
           "feed_status": "SIMULATED"
         },
         {
