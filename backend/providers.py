@@ -24,7 +24,7 @@ DATA_PATH = Path(__file__).resolve().parent / "data" / "corridors.json"
 HTTP_TIMEOUT_SECONDS = 4
 STALE_CACHE_THRESHOLD_MIN = 45
 
-DEFAULT_RAILRADAR_BASE_URL = "https://api.railradar.in/api/v1"
+DEFAULT_RAILRADAR_BASE_URL = "https://api.railradar.in/v1"
 DEFAULT_INDIANRAILAPI_BASE_URL = "https://indianrailapi.com/api/v2"
 
 
@@ -97,8 +97,13 @@ def _extract_station_and_delay(payload: dict[str, Any]) -> tuple[str | None, int
     """Extract normalized station code, delay minutes, and timestamp from provider payloads."""
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
 
+    current_location = data.get("currentLocation") if isinstance(data.get("currentLocation"), dict) else {}
+    previous_halt = data.get("previousHalt") if isinstance(data.get("previousHalt"), dict) else {}
+
     station_code: Any = (
-        data.get("current_station_code")
+        current_location.get("stationCode")
+        or previous_halt.get("stationCode")
+        or data.get("current_station_code")
         or data.get("currentStationCode")
         or data.get("station_code")
     )
@@ -114,10 +119,12 @@ def _extract_station_and_delay(payload: dict[str, Any]) -> tuple[str | None, int
         return None, 0, None
 
     delay_raw: Any = (
-        data.get("delay_minutes")
-        if data.get("delay_minutes") is not None
-        else data.get("delayMinutes")
+        data.get("delayMinutes")
         if data.get("delayMinutes") is not None
+        else current_location.get("delayMinutes")
+        if current_location.get("delayMinutes") is not None
+        else data.get("delay_minutes")
+        if data.get("delay_minutes") is not None
         else data.get("delay")
     )
     if delay_raw is None and isinstance(data.get("CurrentStation"), dict):
@@ -127,12 +134,17 @@ def _extract_station_and_delay(payload: dict[str, Any]) -> tuple[str | None, int
         )
 
     last_updated = (
-        data.get("last_updated_iso")
+        data.get("lastUpdatedAt")
+        or data.get("last_updated_iso")
         or data.get("lastUpdatedIso")
         or data.get("last_updated")
         or data.get("updated_at")
     )
-    last_updated_str = str(last_updated).strip() if isinstance(last_updated, str) and last_updated.strip() else None
+    last_updated_str: str | None = None
+    if isinstance(last_updated, str) and last_updated.strip():
+        raw_ts = last_updated.strip()
+        epoch = _parse_iso_to_epoch(raw_ts)
+        last_updated_str = _utc_iso(epoch) if epoch is not None else raw_ts
 
     return station_code.strip().upper(), _coerce_non_negative_int(delay_raw, 0), last_updated_str
 
@@ -149,6 +161,7 @@ def _fetch_from_railradar(train_number: str, date_str: str | None, now_epoch: in
     payload = _http_get_json(
         url,
         headers={
+            "Authorization": f"Bearer {api_key}",
             "X-API-Key": api_key,
             "Accept": "application/json",
             "User-Agent": "FogWatch/1.0",

@@ -190,3 +190,47 @@ def test_no_api_keys_skips_network_and_uses_simulator() -> None:
     assert result["provider"] == "simulator"
     assert result["current_station_code"] == "ULB"
     assert result["delay_minutes"] == 45
+
+
+def test_railradar_v1_live_response_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAILRADAR_API_KEY", "rr-v1-live-key")
+    captured_url: list[str] = []
+    captured_headers: dict[str, str] = {}
+
+    def fake_urlopen(req: Any, timeout: int = 0) -> _FakeHTTPResponse:
+        captured_url.append(req.full_url)
+        captured_headers.update(dict(req.header_items()))
+        return _FakeHTTPResponse(
+            json.dumps(
+                {
+                    "success": True,
+                    "data": {
+                        "trainNumber": "18478",
+                        "currentLocation": {
+                            "stationCode": "BSP",
+                            "delayMinutes": 159,
+                        },
+                        "previousHalt": {
+                            "stationCode": "CPH",
+                        },
+                        "delayMinutes": 159,
+                        "lastUpdatedAt": "2026-12-20T03:40:27+05:30",
+                    },
+                }
+            )
+        )
+
+    with patch("backend.providers.urllib.request.urlopen", side_effect=fake_urlopen):
+        result = fetch_live_train_status("18478")
+
+    assert captured_url == ["https://api.railradar.in/v1/trains/18478/live"]
+    assert captured_headers.get("Authorization") == "Bearer rr-v1-live-key"
+    assert captured_headers.get("X-api-key") == "rr-v1-live-key"
+    assert result == {
+        "train_number": "18478",
+        "current_station_code": "BSP",
+        "delay_minutes": 159,
+        "last_updated_iso": "2026-12-19T22:10:27Z",
+        "source": "LIVE_API",
+        "provider": "railradar",
+    }
