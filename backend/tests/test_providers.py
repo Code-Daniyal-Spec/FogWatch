@@ -234,3 +234,77 @@ def test_railradar_v1_live_response_format(monkeypatch: pytest.MonkeyPatch) -> N
         "source": "LIVE_API",
         "provider": "railradar",
     }
+
+
+def test_railradar_v1_extracts_normalized_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAILRADAR_API_KEY", "rr-v1-route-key")
+
+    def fake_urlopen(req: Any, timeout: int = 0) -> _FakeHTTPResponse:
+        return _FakeHTTPResponse(
+            json.dumps(
+                {
+                    "success": True,
+                    "data": {
+                        "trainNumber": "22893",
+                        "currentLocation": {
+                            "stationCode": "GJ",
+                            "delayMinutes": 12,
+                        },
+                        "delayMinutes": 12,
+                        "lastUpdatedAt": "2026-12-20T04:10:00+05:30",
+                        "route": [
+                            {
+                                "stationCode": "dgg",
+                                "stationName": "Dongargarh",
+                                "distanceFromOriginKm": 100.0,
+                                "scheduledArrival": "03:20",
+                            },
+                            {
+                                "stationCode": "GJ",
+                                "stationName": "Gangajhari",
+                                "distanceFromOriginKm": 155.0,
+                                "scheduledArrival": "04:10",
+                            },
+                            {
+                                "stationCode": "G",
+                                "stationName": "Gondia Jn",
+                                "distanceFromOriginKm": 168.5,
+                                "scheduledArrival": "04:20",
+                            },
+                        ],
+                    },
+                }
+            )
+        )
+
+    with patch("backend.providers.urllib.request.urlopen", side_effect=fake_urlopen):
+        result = fetch_live_train_status("22893")
+
+    assert result["source"] == "LIVE_API"
+    assert result["provider"] == "railradar"
+    assert result["current_station_code"] == "GJ"
+    assert result["delay_minutes"] == 12
+    assert "route" in result
+    assert result["route"] == [
+        {
+            "code": "DGG",
+            "name": "Dongargarh",
+            "offset_min": 0,
+            "distance_km": 100.0,
+            "scheduled_arrival": "03:20",
+        },
+        {
+            "code": "GJ",
+            "name": "Gangajhari",
+            "offset_min": 50,
+            "distance_km": 155.0,
+            "scheduled_arrival": "04:10",
+        },
+        {
+            "code": "G",
+            "name": "Gondia Jn",
+            "offset_min": 60,
+            "distance_km": 168.5,
+            "scheduled_arrival": "04:20",
+        },
+    ]

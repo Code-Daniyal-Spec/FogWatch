@@ -149,6 +149,154 @@ def _extract_station_and_delay(payload: dict[str, Any]) -> tuple[str | None, int
     return station_code.strip().upper(), _coerce_non_negative_int(delay_raw, 0), last_updated_str
 
 
+def _parse_hhmm_minutes(value: Any) -> tuple[str | None, int | None]:
+    """Parse HH:MM or ISO timestamp string into (display_hhmm, minutes_since_midnight)."""
+    if not isinstance(value, str):
+        return None, None
+    raw = value.strip()
+    if not raw or raw.lower() in ("source", "destination", "--", "--:--", "na", "n/a"):
+        return None, None
+
+    if "T" in raw:
+        epoch = _parse_iso_to_epoch(raw)
+        if epoch is not None:
+            dt = datetime.fromtimestamp(epoch, tz=timezone.utc)
+            return dt.strftime("%H:%M"), dt.hour * 60 + dt.minute
+
+    parts = raw.split(":")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1][:2].isdigit():
+        hh = int(parts[0])
+        mm = int(parts[1][:2])
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            return f"{hh:02d}:{mm:02d}", hh * 60 + mm
+
+    return None, None
+
+
+def _coerce_optional_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return max(0.0, float(value))
+    if isinstance(value, str):
+        cleaned = value.strip().lower().replace("km", "").strip()
+        try:
+            return max(0.0, float(cleaned))
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_railradar_route(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract and normalize RailRadar v1 data.route into compact ordered stop dicts."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    raw_route = data.get("route")
+    if not isinstance(raw_route, list) or not raw_route:
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    origin_epoch: int | None = None
+    origin_clock_min: int | None = None
+    day_rollovers = 0
+    prev_clock_min: int | None = None
+    prev_offset = 0
+
+    for idx, stop in enumerate(raw_route):
+        if not isinstance(stop, dict):
+            continue
+
+        code_raw = stop.get("stationCode") or stop.get("code") or stop.get("station_code")
+        if not isinstance(code_raw, str) or not code_raw.strip():
+            continue
+        code = code_raw.strip().upper()
+
+        name_raw = stop.get("stationName") or stop.get("name") or stop.get("station_name")
+        name = name_raw.strip() if isinstance(name_raw, str) and name_raw.strip() else code
+
+        distance_km = _coerce_optional_float(
+            stop.get("distanceFromOriginKm")
+            if stop.get("distanceFromOriginKm") is not None
+            else stop.get("distanceKm")
+            if stop.get("distanceKm") is not None
+            else stop.get("distance")
+        )
+
+        sched_raw = None
+        for key in (
+            "scheduledArrival",
+            "sta",
+            "arrivalTime",
+            "scheduledDeparture",
+            "std",
+            "departureTime",
+        ):
+            val = stop.get(key)
+            if val is not None and str(val).strip() and str(val).strip().lower() not in ("source", "destination", "--", "--:--"):
+                sched_raw = val
+                break
+
+        scheduled_arrival: str | int | None = None
+        computed_offset: int | None = None
+
+        if isinstance(sched_raw, (int, float)) and not isinstance(sched_raw, bool):
+            mins = max(0, int(round(sched_raw)))
+            scheduled_arrival = mins
+            if origin_clock_min is None:
+                origin_clock_min = mins
+            computed_offset = max(0, mins - origin_clock_min)
+        elif isinstance(sched_raw, str):
+            raw_str = sched_raw.strip()
+            if "T" in raw_str:
+                epoch = _parse_iso_to_epoch(raw_str)
+                if epoch is not None:
+                    if origin_epoch is None:
+                        origin_epoch = epoch
+                    computed_offset = max(0, int((epoch - origin_epoch) // 60))
+                    hhmm, _ = _parse_hhmm_minutes(raw_str)
+                    scheduled_arrival = hhmm or raw_str
+            else:
+                hhmm, clock_min = _parse_hhmm_minutes(raw_str)
+                if clock_min is not None:
+                    scheduled_arrival = hhmm
+                    day_num = stop.get("day") or stop.get("dayOfJourney") or stop.get("arrivalDay")
+                    if isinstance(day_num, int) and day_num >= 1:
+                        abs_min = (day_num - 1) * 1440 + clock_min
+                    else:
+                        if prev_clock_min is not None and clock_min < prev_clock_min:
+                            day_rollovers += 1
+                        prev_clock_min = clock_min
+                        abs_min = day_rollovers * 1440 + clock_min
+                    if origin_clock_min is None:
+                        origin_clock_min = abs_min
+                    computed_offset = max(0, abs_min - origin_clock_min)
+
+        if computed_offset is None:
+            if distance_km is not None:
+                # ~60 km/h => ~1 minute per km
+                computed_offset = int(round(distance_km))
+            else:
+                computed_offset = 0 if idx == 0 else prev_offset + 20
+
+        offset_min = 0 if not normalized else max(prev_offset, computed_offset)
+        prev_offset = offset_min
+
+        entry: dict[str, Any] = {
+            "code": code,
+            "name": name,
+            "offset_min": offset_min,
+        }
+        if distance_km is not None:
+            entry["distance_km"] = round(distance_km, 1)
+        if scheduled_arrival is not None:
+            entry["scheduled_arrival"] = scheduled_arrival
+        elif distance_km is not None:
+            entry["scheduled_arrival"] = offset_min
+
+        normalized.append(entry)
+
+    return normalized
+
+
 def _fetch_from_railradar(train_number: str, date_str: str | None, now_epoch: int | None) -> dict[str, Any] | None:
     api_key = os.environ.get("RAILRADAR_API_KEY", "").strip()
     if not api_key:
@@ -175,7 +323,7 @@ def _fetch_from_railradar(train_number: str, date_str: str | None, now_epoch: in
     if not station_code:
         return None
 
-    return {
+    result: dict[str, Any] = {
         "train_number": str(train_number),
         "current_station_code": station_code,
         "delay_minutes": delay_minutes,
@@ -183,6 +331,12 @@ def _fetch_from_railradar(train_number: str, date_str: str | None, now_epoch: in
         "source": "LIVE_API",
         "provider": "railradar",
     }
+
+    normalized_route = _extract_railradar_route(payload)
+    if normalized_route:
+        result["route"] = normalized_route
+
+    return result
 
 
 def _fetch_from_indianrailapi(train_number: str, date_str: str | None, now_epoch: int | None) -> dict[str, Any] | None:

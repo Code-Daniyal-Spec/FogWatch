@@ -68,6 +68,67 @@ function extractStationCode(text) {
   return cleaned.slice(0, 4) || 'STN';
 }
 
+function normalizeLiveRoute(rawRoute) {
+  if (!Array.isArray(rawRoute) || rawRoute.length === 0) return [];
+  let prevOffset = 0;
+  return rawRoute
+    .filter((s) => s && typeof s.code === 'string' && s.code.trim())
+    .map((s, idx) => {
+      const code = s.code.trim().toUpperCase();
+      const name = typeof s.name === 'string' && s.name.trim() ? s.name.trim() : code;
+      let offsetMin;
+      if (typeof s.offset_min === 'number' && Number.isFinite(s.offset_min)) {
+        offsetMin = idx === 0 ? 0 : Math.max(prevOffset, Math.round(s.offset_min));
+      } else if (typeof s.distance_km === 'number' && Number.isFinite(s.distance_km)) {
+        offsetMin = idx === 0 ? 0 : Math.max(prevOffset, Math.round(s.distance_km));
+      } else {
+        offsetMin = idx === 0 ? 0 : prevOffset + 20;
+      }
+      prevOffset = offsetMin;
+
+      const scheduledTime =
+        typeof s.scheduled_arrival === 'string' && s.scheduled_arrival.includes(':')
+          ? s.scheduled_arrival
+          : '--:--';
+
+      return {
+        code,
+        name,
+        offset_min: offsetMin,
+        distance_km: typeof s.distance_km === 'number' ? s.distance_km : undefined,
+        scheduled_time: scheduledTime,
+      };
+    });
+}
+
+function resolveStopFromList(input, stops) {
+  const raw = String(input || '').trim();
+  if (!raw || !Array.isArray(stops) || stops.length === 0) return null;
+
+  const upper = raw.toUpperCase();
+  const paren = /\(([A-Z0-9]{1,5})\)/.exec(upper);
+  if (paren) {
+    const byParen = stops.find((s) => s.code === paren[1]);
+    if (byParen) return byParen;
+  }
+
+  const byExactCode = stops.find((s) => s.code === upper);
+  if (byExactCode) return byExactCode;
+
+  const lower = raw.toLowerCase();
+  const byExactName = stops.find((s) => s.name.toLowerCase() === lower);
+  if (byExactName) return byExactName;
+
+  if (lower.length >= 3) {
+    const byPrefix = stops.find((s) => s.name.toLowerCase().startsWith(lower));
+    if (byPrefix) return byPrefix;
+    const bySubstring = stops.find((s) => s.name.toLowerCase().includes(lower));
+    if (bySubstring) return bySubstring;
+  }
+
+  return null;
+}
+
 function buildSyntheticStops(boardingCode, boardingLabel, currentCode) {
   const base = [
     { code: 'UP3', name: 'Upstream Sector (-110m)', offset_min: 0, scheduled_time: '--:--' },
@@ -125,6 +186,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   // Lookup state & fetch guards (prevents rapid double-clicks / quota drain)
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupResult, setLookupResult] = useState(null);
+  const [liveRoute, setLiveRoute] = useState([]);
   const [lookupNote, setLookupNote] = useState('');
   const isFetchingRef = useRef(false);
   const isStartingRef = useRef(false);
@@ -196,10 +258,10 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
 
   const matchedCorridor = useMemo(() => matchCorridor(boardingTrainInput), [boardingTrainInput]);
   const boardingRouteSuggestions = useMemo(() => {
+    if (liveRoute.length > 0) return liveRoute;
     if (matchedCorridor?.stops?.length) return matchedCorridor.stops;
-    if (Array.isArray(lookupResult?.stops) && lookupResult.stops.length) return lookupResult.stops;
     return ALL_STATIONS;
-  }, [matchedCorridor, lookupResult]);
+  }, [liveRoute, matchedCorridor]);
 
   const getCooldownRemainingSec = () => {
     const elapsed = Date.now() - lastFetchAtRef.current;
@@ -230,28 +292,69 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     lastFetchAtRef.current = Date.now();
     setIsLookingUp(true);
     setLookupNote('');
+    unlockAudioAndSpeech();
     try {
       const live = await fetchTrainStatus(trainNo);
       const nextSource = live.data_source || live.source || 'SIMULATED';
       const nextProvider = live.provider || 'simulator';
+      const nextRoute = normalizeLiveRoute(live.route);
+      const nextStopCode = (live.current_station_code || '').trim().toUpperCase();
+      const nextDelay = typeof live.delay_minutes === 'number' ? live.delay_minutes : 0;
+      const nextAge = nextSource === 'STALE' ? 48 : 2;
+
       setLookupResult(live);
-      setLiveStopCode(live.current_station_code || '');
-      setLiveDelayMin(typeof live.delay_minutes === 'number' ? live.delay_minutes : 0);
-      setLiveAgeMin(nextSource === 'STALE' ? 48 : 2);
+      if (nextRoute.length > 0) {
+        setLiveRoute(nextRoute);
+      } else {
+        setLiveRoute([]);
+      }
+      setLiveStopCode(nextStopCode);
+      setLiveDelayMin(nextDelay);
+      setLiveAgeMin(nextAge);
       setLiveDataSource(nextSource);
       setLiveProvider(nextProvider);
       setLastPolledAt(
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
       setLookupNote(
-        `Train ${trainNo} located at ${live.current_station_code || 'route start'} (+${
-          live.delay_minutes ?? 0
-        }m) via ${formatDataSourceLabel(nextSource)}.`
+        `Train ${trainNo} located at ${nextStopCode || 'route start'} (+${nextDelay}m) via ${formatDataSourceLabel(
+          nextSource
+        )}${nextRoute.length ? ` · ${nextRoute.length} stops loaded` : ''}.`
       );
       if (targetMode === 'connection') {
         const matchedConn = corridorsData.connection_presets?.[0];
         if (matchedConn && trainNo === '18478' && !connLeg1ArrStr) {
           setConnLeg1ArrStr(minutesToTimeStr(matchedConn.leg1_arr_min));
+        }
+      } else if (boardingStationInput.trim()) {
+        const candidateStops =
+          nextRoute.length > 0
+            ? nextRoute
+            : matchedCorridor?.stops?.length
+              ? matchedCorridor.stops
+              : buildSyntheticStops(
+                  extractStationCode(boardingStationInput),
+                  boardingStationInput.trim(),
+                  nextStopCode
+                );
+        const matchedBoarding = resolveStopFromList(boardingStationInput, candidateStops);
+        if (matchedBoarding) {
+          const safeCurrent = candidateStops.some((s) => s.code === nextStopCode)
+            ? nextStopCode
+            : candidateStops[0].code;
+          const freshEval = evaluateBoardingWatch({
+            stops: candidateStops,
+            boarding_code: matchedBoarding.code,
+            road_travel_min: roadTravelMin,
+            station_buffer_min: boardingBufferMin,
+            current_stop_code: safeCurrent,
+            delay_min: nextDelay,
+            last_update_age_min: nextAge,
+          });
+          if (freshEval.state === 'LEAVE_NOW') {
+            alarmDismissedRef.current = false;
+            maybeTriggerAlarm('boarding', freshEval, connectionEvaluation, matchedBoarding);
+          }
         }
       }
       return live;
@@ -267,30 +370,33 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   const hasBoardingReady =
     Boolean(boardingTrainInput.trim()) && Boolean(boardingStationInput.trim());
 
-  const resolvedBoardingCode = useMemo(
-    () => extractStationCode(boardingStationInput),
-    [boardingStationInput]
-  );
-
   const activeStops = useMemo(() => {
     if (!hasBoardingReady) return [];
-    if (matchedCorridor && matchedCorridor.stops.some((s) => s.code === resolvedBoardingCode)) {
-      return matchedCorridor.stops;
+    if (liveRoute.length > 0) {
+      const matchedInLive = resolveStopFromList(boardingStationInput, liveRoute);
+      if (matchedInLive) return liveRoute;
     }
-    return buildSyntheticStops(
-      resolvedBoardingCode,
-      boardingStationInput.trim(),
-      liveStopCode
-    );
-  }, [hasBoardingReady, matchedCorridor, resolvedBoardingCode, boardingStationInput, liveStopCode]);
+    if (matchedCorridor) {
+      const matchedInCorridor = resolveStopFromList(boardingStationInput, matchedCorridor.stops);
+      if (matchedInCorridor) return matchedCorridor.stops;
+    }
+    if (liveRoute.length > 0) return liveRoute;
+    const fallbackCode = extractStationCode(boardingStationInput);
+    return buildSyntheticStops(fallbackCode, boardingStationInput.trim(), liveStopCode);
+  }, [hasBoardingReady, liveRoute, matchedCorridor, boardingStationInput, liveStopCode]);
 
   const boardingStopObj = useMemo(() => {
     if (!activeStops.length) return null;
     return (
-      activeStops.find((s) => s.code === resolvedBoardingCode) ||
+      resolveStopFromList(boardingStationInput, activeStops) ||
       activeStops[activeStops.length - 1]
     );
-  }, [activeStops, resolvedBoardingCode]);
+  }, [activeStops, boardingStationInput]);
+
+  const resolvedBoardingCode = useMemo(
+    () => boardingStopObj?.code || extractStationCode(boardingStationInput),
+    [boardingStopObj, boardingStationInput]
+  );
 
   const triggerCalc = useMemo(() => {
     if (!hasBoardingReady || !boardingStopObj || !activeStops.length) return null;
@@ -389,13 +495,14 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     await wakeLockRef.current?.stop();
   };
 
-  const maybeTriggerAlarm = (currentMode, bEval, cEval) => {
+  const maybeTriggerAlarm = (currentMode, bEval, cEval, overrideBoardingStop = null) => {
     if (alarmDismissedRef.current) return;
+    const targetBoarding = overrideBoardingStop || boardingStopObj;
 
-    if (currentMode === 'boarding' && bEval && bEval.state === 'LEAVE_NOW' && boardingStopObj) {
-      const headline = `Leave Now for ${boardingStopObj.name}`;
+    if (currentMode === 'boarding' && bEval && bEval.state === 'LEAVE_NOW' && targetBoarding) {
+      const headline = `Leave Now for ${targetBoarding.name}`;
       const trainLabel = extractFiveDigitTrainNo(boardingTrainInput) || boardingTrainInput.trim();
-      const spoken = `FogWatch wake up alarm. Train ${trainLabel} has reached checkpoint ${bEval.trigger_station.name}. Leave now for ${boardingStopObj.name}.`;
+      const spoken = `FogWatch wake up alarm. Train ${trainLabel} has reached checkpoint ${bEval.trigger_station.name}. Leave now for ${targetBoarding.name}.`;
       setAlarmBanner({
         mode: 'boarding',
         headline,
@@ -444,10 +551,15 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
       let nextSource = 'SIMULATED';
       let nextProvider = 'simulator';
 
+      let nextRoute = liveRoute;
       if (tripIdForSession) {
         const refreshed = await getTrip(tripIdForSession);
         nextSource = refreshed.data_source || refreshed.trip?.data_source || 'SIMULATED';
         nextProvider = refreshed.provider || refreshed.trip?.provider || 'simulator';
+        if (Array.isArray(refreshed.live_status?.route) && refreshed.live_status.route.length > 0) {
+          nextRoute = normalizeLiveRoute(refreshed.live_status.route);
+          setLiveRoute(nextRoute);
+        }
         if (refreshed.trip?.current_stop_code) {
           nextStop = refreshed.trip.current_stop_code;
         }
@@ -464,8 +576,12 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
         const live = await fetchTrainStatus(trainNo || '00000');
         nextSource = live.data_source || live.source || 'SIMULATED';
         nextProvider = live.provider || 'simulator';
+        if (Array.isArray(live.route) && live.route.length > 0) {
+          nextRoute = normalizeLiveRoute(live.route);
+          setLiveRoute(nextRoute);
+        }
         if (live.current_station_code) {
-          nextStop = live.current_station_code;
+          nextStop = live.current_station_code.trim().toUpperCase();
         }
         if (typeof live.delay_minutes === 'number') {
           nextDelay = live.delay_minutes;
@@ -482,20 +598,24 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
 
-      if (currentMode === 'boarding' && boardingStopObj && activeStops.length) {
-        const safeCurrent = activeStops.some((s) => s.code === nextStop)
+      const evalStops = nextRoute.length > 0 ? nextRoute : activeStops;
+      const evalBoardingStop =
+        resolveStopFromList(boardingStationInput, evalStops) || boardingStopObj;
+
+      if (currentMode === 'boarding' && evalBoardingStop && evalStops.length) {
+        const safeCurrent = evalStops.some((s) => s.code === nextStop)
           ? nextStop
-          : activeStops[0].code;
+          : evalStops[0].code;
         const freshEval = evaluateBoardingWatch({
-          stops: activeStops,
-          boarding_code: boardingStopObj.code,
+          stops: evalStops,
+          boarding_code: evalBoardingStop.code,
           road_travel_min: roadTravelMin,
           station_buffer_min: boardingBufferMin,
           current_stop_code: safeCurrent,
           delay_min: nextDelay,
           last_update_age_min: nextAge,
         });
-        maybeTriggerAlarm('boarding', freshEval, connectionEvaluation);
+        maybeTriggerAlarm('boarding', freshEval, connectionEvaluation, evalBoardingStop);
       } else if (currentMode === 'connection' && hasConnectionReady) {
         const freshConnEval = evaluateConnectionWatch({
           leg1_arr_min: parsedConnLeg1Arr,
@@ -924,7 +1044,14 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
                     disabled={isWatching}
                     value={boardingTrainInput}
                     onChange={(e) => {
-                      setBoardingTrainInput(e.target.value);
+                      const nextVal = e.target.value;
+                      if (
+                        lookupResult?.train_number &&
+                        extractFiveDigitTrainNo(nextVal) !== lookupResult.train_number
+                      ) {
+                        setLiveRoute([]);
+                      }
+                      setBoardingTrainInput(nextVal);
                       setWatchError('');
                     }}
                     placeholder="e.g., 12860 or 12130"
@@ -1255,54 +1382,85 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
 
                 {/* Route Progress Strip */}
                 <div className="border-t border-[#E2E4E0] pt-4">
-                  <div className="mb-3 text-sm font-bold text-slate-900">
-                    Route Checkpoint Progress
-                  </div>
-                  <div className="overflow-x-auto pb-2">
-                    <div className="flex min-w-[600px] items-start justify-between gap-2 pt-1">
-                      {activeStops.map((stop, idx) => {
-                        const currentIdx = activeStops.findIndex(
-                          (s) => s.code === currentStopObj?.code
-                        );
-                        const triggerIdx = activeStops.findIndex(
-                          (s) => s.code === triggerCalc.trigger_station.code
-                        );
-                        const boardingIdx = activeStops.findIndex(
-                          (s) => s.code === boardingStopObj.code
-                        );
-                        const isCurrent = idx === currentIdx;
-                        const isTrigger = idx === triggerIdx;
-                        const isBoarding = idx === boardingIdx;
+                  {(() => {
+                    const currentIdx = activeStops.findIndex(
+                      (s) => s.code === currentStopObj?.code
+                    );
+                    const triggerIdx = activeStops.findIndex(
+                      (s) => s.code === triggerCalc.trigger_station.code
+                    );
+                    const boardingIdx = activeStops.findIndex(
+                      (s) => s.code === boardingStopObj.code
+                    );
+                    let visibleStops = activeStops;
+                    if (activeStops.length > 12) {
+                      const anchorStart = Math.min(
+                        currentIdx >= 0 ? currentIdx : boardingIdx,
+                        triggerIdx >= 0 ? triggerIdx : boardingIdx
+                      );
+                      const start = Math.max(0, anchorStart - 2);
+                      const end = Math.min(
+                        activeStops.length,
+                        Math.max(boardingIdx, currentIdx) + 2
+                      );
+                      visibleStops = activeStops.slice(start, Math.max(end, start + 6));
+                    }
 
-                        return (
-                          <div
-                            key={stop.code}
-                            className="relative flex flex-1 flex-col items-center text-center"
-                          >
-                            <div
-                              className={`flex h-8 w-8 items-center justify-center rounded-full border-2 font-mono text-[10px] font-bold ${
-                                isCurrent
-                                  ? 'border-[#141E22] bg-[#141E22] text-white'
-                                  : isTrigger
-                                    ? 'border-amber-600 bg-amber-400 text-slate-900'
-                                    : isBoarding
-                                      ? 'border-indigo-700 bg-indigo-600 text-white'
-                                      : 'border-[#D1D5CF] bg-[#F7F7F4] text-slate-600'
-                              }`}
-                            >
-                              {isCurrent ? 'TRN' : isTrigger ? 'TRG' : isBoarding ? 'BRD' : idx + 1}
-                            </div>
-                            <div className="mt-1.5 font-mono text-xs font-bold text-slate-900">
-                              {stop.code}
-                            </div>
-                            <div className="mt-0.5 max-w-[96px] text-sm font-medium leading-snug text-slate-600">
-                              {stop.name}
-                            </div>
+                    return (
+                      <>
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            Route Checkpoint Progress
+                          </span>
+                          {liveRoute.length > 0 && (
+                            <span className="text-xs font-medium text-slate-600">
+                              Live route ({activeStops.length} stops
+                              {visibleStops.length < activeStops.length
+                                ? ` · showing ${visibleStops.length} around your sector`
+                                : ''}
+                              )
+                            </span>
+                          )}
+                        </div>
+                        <div className="overflow-x-auto pb-2">
+                          <div className="flex min-w-[600px] items-start justify-between gap-2 pt-1">
+                            {visibleStops.map((stop, idx) => {
+                              const isCurrent = stop.code === currentStopObj?.code;
+                              const isTrigger = stop.code === triggerCalc.trigger_station.code;
+                              const isBoarding = stop.code === boardingStopObj.code;
+
+                              return (
+                                <div
+                                  key={`${stop.code}-${idx}`}
+                                  className="relative flex flex-1 flex-col items-center text-center"
+                                >
+                                  <div
+                                    className={`flex h-8 w-8 items-center justify-center rounded-full border-2 font-mono text-[10px] font-bold ${
+                                      isCurrent
+                                        ? 'border-[#141E22] bg-[#141E22] text-white'
+                                        : isTrigger
+                                          ? 'border-amber-600 bg-amber-400 text-slate-900'
+                                          : isBoarding
+                                            ? 'border-indigo-700 bg-indigo-600 text-white'
+                                            : 'border-[#D1D5CF] bg-[#F7F7F4] text-slate-600'
+                                    }`}
+                                  >
+                                    {isCurrent ? 'TRN' : isTrigger ? 'TRG' : isBoarding ? 'BRD' : idx + 1}
+                                  </div>
+                                  <div className="mt-1.5 font-mono text-xs font-bold text-slate-900">
+                                    {stop.code}
+                                  </div>
+                                  <div className="mt-0.5 max-w-[96px] text-sm font-medium leading-snug text-slate-600">
+                                    {stop.name}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             )}
