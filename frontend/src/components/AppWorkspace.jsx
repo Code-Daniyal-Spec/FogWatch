@@ -167,7 +167,7 @@ function timeStrToMinutes(hhmm) {
 }
 
 const FETCH_COOLDOWN_MS = 15000;
-const POLL_INTERVAL_MS = 60000;
+const POLL_INTERVAL_MS = 180000;
 
 export default function AppWorkspace({ user, onSignIn, onNavigate }) {
   const [mode, setMode] = useState('boarding');
@@ -247,7 +247,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
     }
   }, [user]);
 
-  // Effect 3: 60-second polling interval ONLY while isWatching === true, with guaranteed cleanup
+  // Effect 3: 3-minute polling interval ONLY while isWatching === true, with guaranteed cleanup
   useEffect(() => {
     if (!isWatching) return undefined;
     const intervalId = setInterval(() => {
@@ -628,7 +628,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
         maybeTriggerAlarm('connection', boardingEvaluation, freshConnEval);
       }
     } catch (err) {
-      setWatchError(err?.message || 'Live status check encountered an error; retrying in 60s.');
+      setWatchError(err?.message || 'Live status check encountered an error; retrying in 3m.');
     } finally {
       isFetchingRef.current = false;
       setIsPollingNow(false);
@@ -860,7 +860,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
           </div>
           <p className="mt-2 text-base leading-relaxed text-slate-700">
             Enter any train number and station to calculate your physical checkpoint, keep your
-            screen awake, and poll live status every 60 seconds.
+            screen awake, and poll live status every 3 minutes.
           </p>
         </div>
 
@@ -1270,7 +1270,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
                   <div className="rounded-xl border border-[#E2E4E0] bg-white p-3.5">
                     <div className="font-mono text-xs font-bold text-slate-900">03</div>
                     <p className="mt-1 text-sm text-slate-700">
-                      Tap Start Watching for 60s polling &amp; voice wake-up
+                      Tap Start Watching for 3m polling &amp; voice wake-up
                     </p>
                   </div>
                 </div>
@@ -1285,7 +1285,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
                       }`}
                     />
                     <h2 className="text-lg font-bold text-slate-900">
-                      {isWatching ? 'Active Watch — Polling Every 60s' : 'Checkpoint Calculated'}
+                      {isWatching ? 'Active Watch — Polling Every 3m' : 'Checkpoint Calculated'}
                     </h2>
                   </div>
                   <LiveWeatherPill stationCode={boardingStopObj.code} />
@@ -1698,7 +1698,7 @@ export default function AppWorkspace({ user, onSignIn, onNavigate }) {
                     />
                     <h2 className="text-lg font-bold text-slate-900">
                       {isWatching
-                        ? 'Active Connection Watch — Polling Every 60s'
+                        ? 'Active Connection Watch — Polling Every 3m'
                         : 'Connection Evaluation'}
                     </h2>
                   </div>
